@@ -302,3 +302,40 @@ def test_gradio_build_app_succeeds(tmp_path: Path) -> None:
     demo = agent_room_app.build_app(store=store)
     assert demo is not None
     assert demo.title == "Agent Room"
+
+
+def test_export_security_hardening(tmp_path: Path) -> None:
+    store = TelemetryStore(db_path=tmp_path / "sec.db", exports_dir=tmp_path / "exports")
+
+    # LOW-01: Reject path-traversal run_id values before writing files.
+    for bad_id in ("../escape", "..\\escape", "a/b", "run id"):
+        with pytest.raises(ValueError, match="Invalid run_id"):
+            store.export_run_csv(bad_id)
+        with pytest.raises(ValueError, match="Invalid run_id"):
+            store.export_run_jsonl(bad_id)
+
+    # LOW-02: Neutralize spreadsheet formula prefixes in exported CSV cells.
+    cfg = RunConfig(
+        run_id="csv_sec_1",
+        name="Formula Test",
+        problem_statement="Test CSV formula neutralization.",
+    )
+    store.save_run(cfg)
+    store.save_turn(
+        TurnRecord(
+            run_id=cfg.run_id,
+            iteration=1,
+            turn_index=0,
+            agent_name="Worker",
+            role="worker",
+            model_id="qwen/qwen3.8-flash",
+            raw_output="=SUM(A1:A2)",
+            reasoning_content="+cmd|'/C calc'!A0",
+        )
+    )
+    csv_path = Path(store.export_run_csv(cfg.run_id, include_text=True))
+    with csv_path.open("r", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 1
+    assert rows[0]["raw_output"] == "'=SUM(A1:A2)"
+    assert rows[0]["reasoning_content"] == "'+cmd|'/C calc'!A0"

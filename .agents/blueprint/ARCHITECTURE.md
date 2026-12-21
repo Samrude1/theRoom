@@ -4,13 +4,21 @@
 ```text
 agent_room/
 ├── .env.example          # Environment template (OPENROUTER_API_KEY, optional overrides)
+├── pytest.ini            # Pytest async fixture loop scope configuration
 ├── requirements.txt      # gradio, openai, pydantic, plotly, pandas, python-dotenv, pytest
 ├── config.py             # OpenRouter endpoint, default models, paths, runtime constants
 ├── schemas.py            # Pydantic v2 schemas (AgentConfig, RunConfig, BlackboardState, TurnRecord, RoomEvent)
-├── telemetry.py          # SQLite persistence, queries, CSV/JSONL export
+├── telemetry.py          # SQLite persistence, queries, hardened CSV/JSONL export
 ├── prompts.py            # English system prompts (Leader, Recruiter, Workers, locked Challenger) & context builders
-├── engine.py             # Async OpenRouter client wrapper, RunControl, Blackboard + Sliding Window loop
-├── app.py                # Dark-mode Gradio UI (3 main tabs)
+├── llm_client.py         # OpenRouter AsyncOpenAI client construction & usage-accounting wrapper
+├── parsers.py            # Robust JSON extraction & structured output parsers with fallbacks
+├── engine.py             # Async orchestration loop, RunControl, Blackboard + Sliding Window state machine
+├── app.py                # Gradio UI wiring, session RunControl registry, and server entrypoint
+├── ui/
+│   ├── __init__.py       # Barrel exports for UI helpers
+│   ├── styles.py         # Dark technical lab CSS & shared Plotly layout tokens
+│   ├── renderers.py      # Escaped HTML turn feed, Blackboard Markdown, and KPI card renderers
+│   └── charts.py         # Plotly telemetry charts & multi-run comparison helpers
 └── tests/
     └── test_smoke.py     # Unit & integration smoke tests with mocked AsyncOpenAI client
 ```

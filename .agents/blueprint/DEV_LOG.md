@@ -34,3 +34,20 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Completed `.agents/skills/` tree in `EXECUTIVE_REPORT.md` §2.1 to list all 18 skill directories.
   - Restructured `EXECUTIVE_REPORT.md` §2.5 matrix from 19 command rows to 18 skill rows for consistency with `PROJECT_STATUS.md`.
   - Tightened small-changes exemption in `agent-behavior.md` with an explicit never-exempt list (auth, API contracts, Zod schemas, security config, DB migrations, payment logic, env changes).
+
+---
+
+### 2026-12-21 — Agent Room Codebase Optimization (`/optimize`)
+- **Monoliths Decomposed**:
+  - `agent_room/app.py`: `1,145 → 505` lines (extracted `agent_room/ui/{styles.py, renderers.py, charts.py, __init__.py}`).
+  - `agent_room/engine.py`: `1,018 → 796` lines (extracted `agent_room/llm_client.py` at `139` lines and `agent_room/parsers.py` at `154` lines).
+- **Spaghetti & DRY Cleanup**:
+  - Replaced repeated error-turn persistence + `RoomEvent` blocks in `engine.py` with `_make_error_event()`.
+  - Replaced duplicated Human-in-the-Loop queue draining loops with `_drain_human_turns()`.
+  - Extracted `_setup_team()` and `_format_roster()` out of `run_room()`.
+  - Unified `handle_export_csv` / `handle_export_jsonl` in `app.py` into `handle_export()`.
+  - Added `agent_room/pytest.ini` to eliminate the `pytest-asyncio` deprecation warning.
+- **Verification**:
+  - `py_compile`: passed across all 12 Python modules.
+  - `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **5 passed**.
+  - Live server probe (`http://127.0.0.1:7860`): **HTTP 200 OK** in 1.5s.

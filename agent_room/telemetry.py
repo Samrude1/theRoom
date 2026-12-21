@@ -4,12 +4,23 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 from config import DB_PATH, EXPORTS_DIR
 from schemas import BlackboardState, RunConfig, TurnRecord, utc_now_iso
+
+_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection in string CSV cells."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -323,14 +334,24 @@ class TelemetryStore:
             "blackboards": blackboards,
         }
 
+    def _safe_export_path(self, run_id: str, suffix: str) -> Path:
+        """Validate run_id and ensure the resolved export path stays inside exports_dir."""
+        if not _SAFE_RUN_ID_RE.fullmatch(run_id):
+            raise ValueError(f"Invalid run_id for export: {run_id!r}")
+        base_dir = self.exports_dir.resolve()
+        base_dir.mkdir(parents=True, exist_ok=True)
+        out_path = (base_dir / f"run_{run_id}.{suffix}").resolve()
+        if not out_path.is_relative_to(base_dir):
+            raise ValueError(f"Export path escapes exports directory for run_id: {run_id!r}")
+        return out_path
+
     def export_run_jsonl(self, run_id: str) -> str:
         """Export complete raw run data (metadata, turns, snapshots) to JSONL."""
+        out_path = self._safe_export_path(run_id, "jsonl")
         details = self.get_run_details(run_id)
         if details is None:
             raise ValueError(f"Run not found: {run_id}")
 
-        self.exports_dir.mkdir(parents=True, exist_ok=True)
-        out_path = self.exports_dir / f"run_{run_id}.jsonl"
         with out_path.open("w", encoding="utf-8") as fh:
             fh.write(json.dumps({"record_type": "run", **details["run"]}, ensure_ascii=False) + "\n")
             for turn in details["turns"]:
@@ -345,16 +366,15 @@ class TelemetryStore:
                     json.dumps({"record_type": "blackboard_snapshot", **snap}, ensure_ascii=False)
                     + "\n"
                 )
-        return str(out_path.resolve())
+        return str(out_path)
 
     def export_run_csv(self, run_id: str, include_text: bool = False) -> str:
         """Export tabular turn telemetry to CSV (optionally including message texts)."""
+        out_path = self._safe_export_path(run_id, "csv")
         details = self.get_run_details(run_id)
         if details is None:
             raise ValueError(f"Run not found: {run_id}")
 
-        self.exports_dir.mkdir(parents=True, exist_ok=True)
-        out_path = self.exports_dir / f"run_{run_id}.csv"
         columns = list(_CSV_BASE_COLUMNS)
         if include_text:
             columns.extend(_CSV_TEXT_COLUMNS)
@@ -363,8 +383,9 @@ class TelemetryStore:
             writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             for turn in details["turns"]:
-                writer.writerow(turn)
-        return str(out_path.resolve())
+                sanitized_row = {col: _sanitize_csv_cell(turn.get(col)) for col in columns}
+                writer.writerow(sanitized_row)
+        return str(out_path)
 
 
 # Module-level convenience wrappers matching the specification API.

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import html
 import inspect
-import json
 import sys
 import threading
 from pathlib import Path
@@ -17,13 +15,9 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 import gradio as gr
-import pandas as pd
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
 from config import (
     APP_TITLE,
-    COMPARE_COLORS,
     DEFAULT_CHALLENGER_MODEL,
     DEFAULT_DISCUSSION_ROUNDS,
     DEFAULT_LEADER_MODEL,
@@ -37,17 +31,33 @@ from config import (
     MAX_ITERATIONS_LIMIT,
     MAX_WORKERS_LIMIT,
     MIN_WORKERS_LIMIT,
-    ROLE_COLORS,
-    SEVERITY_COLORS,
-    VERDICT_COLORS,
 )
 from engine import RunControl, run_room
 from schemas import BlackboardState, RunConfig, RunSummary, TurnRecord
 from telemetry import TelemetryStore
+from ui import (
+    CUSTOM_CSS,
+    build_agent_cost_latency_chart,
+    build_challenger_pulse_chart,
+    build_comparison_outputs,
+    build_tokens_chart,
+    empty_figure,
+    format_run_choices,
+    render_blackboard_markdown,
+    render_kpi_cards,
+    render_turn_feed,
+)
 
-# ---------------------------------------------------------------------------
-# Thread-safe active RunControl registry (supports concurrent Stop & HITL)
-# ---------------------------------------------------------------------------
+__all__ = [
+    "build_app",
+    "build_comparison_outputs",
+    "main",
+    "render_blackboard_markdown",
+    "render_kpi_cards",
+    "render_turn_feed",
+]
+
+# Thread-safe active RunControl registry (supports concurrent Stop & HITL).
 _CONTROL_LOCK = threading.Lock()
 _ACTIVE_CONTROLS: dict[str, RunControl] = {}
 
@@ -68,629 +78,10 @@ def _clear_control(session_id: str, control: RunControl) -> None:
             del _ACTIVE_CONTROLS[session_id]
 
 
-# ---------------------------------------------------------------------------
-# Styling (aligned with .agents/blueprint/STYLE_GUIDE.md)
-# ---------------------------------------------------------------------------
-CUSTOM_CSS = """
-:root {
-    --ar-bg-canvas: #0b1020;
-    --ar-bg-surface: #111827;
-    --ar-bg-elevated: #1f2937;
-    --ar-border: #2b364d;
-    --ar-text-primary: #f3f4f6;
-    --ar-text-secondary: #9ca3af;
-    --ar-accent: #38bdf8;
-    --ar-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
+def _default_theme() -> gr.themes.Base:
+    return gr.themes.Base(primary_hue="sky", secondary_hue="violet", neutral_hue="slate")
 
-.gradio-container {
-    background: var(--ar-bg-canvas) !important;
-    color: var(--ar-text-primary) !important;
-    max-width: 1480px !important;
-}
 
-.ar-header {
-    padding: 14px 20px;
-    border: 1px solid var(--ar-border);
-    border-radius: 10px;
-    background: linear-gradient(135deg, #0f172a 0%, #111827 65%, #172036 100%);
-    margin-bottom: 12px;
-}
-
-.ar-header h1 {
-    margin: 0;
-    font-size: 1.5rem;
-    letter-spacing: -0.02em;
-    color: var(--ar-text-primary);
-}
-
-.ar-header p {
-    margin: 4px 0 0 0;
-    color: var(--ar-text-secondary);
-    font-size: 0.9rem;
-}
-
-.ar-feed {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    max-height: 680px;
-    overflow-y: auto;
-    padding-right: 4px;
-}
-
-.ar-turn-card {
-    background: var(--ar-bg-surface);
-    border: 1px solid var(--ar-border);
-    border-left: 4px solid var(--ar-accent);
-    border-radius: 8px;
-    padding: 12px 14px;
-}
-
-.ar-turn-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-    font-size: 0.8rem;
-    color: var(--ar-text-secondary);
-}
-
-.ar-role-pill {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-weight: 600;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #0b1020;
-}
-
-.ar-agent-name {
-    color: var(--ar-text-primary);
-    font-weight: 600;
-    font-size: 0.9rem;
-}
-
-.ar-chip {
-    background: var(--ar-bg-elevated);
-    border: 1px solid var(--ar-border);
-    border-radius: 6px;
-    padding: 1px 6px;
-    font-family: var(--ar-mono);
-    font-size: 0.72rem;
-    color: var(--ar-text-primary);
-}
-
-.ar-turn-body {
-    color: var(--ar-text-primary);
-    font-size: 0.9rem;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.ar-reasoning {
-    margin-top: 10px;
-    border: 1px solid var(--ar-border);
-    border-radius: 6px;
-    background: var(--ar-bg-elevated);
-    padding: 6px 10px;
-}
-
-.ar-reasoning summary {
-    cursor: pointer;
-    color: var(--ar-accent);
-    font-size: 0.8rem;
-    font-weight: 600;
-}
-
-.ar-reasoning pre {
-    margin: 8px 0 2px 0;
-    font-family: var(--ar-mono);
-    font-size: 0.76rem;
-    line-height: 1.45;
-    color: #d1d5db;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.ar-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 12px;
-    margin-bottom: 14px;
-}
-
-.ar-kpi-card {
-    background: var(--ar-bg-surface);
-    border: 1px solid var(--ar-border);
-    border-radius: 10px;
-    padding: 14px 16px;
-}
-
-.ar-kpi-label {
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--ar-text-secondary);
-}
-
-.ar-kpi-value {
-    font-size: 1.45rem;
-    font-weight: 700;
-    font-family: var(--ar-mono);
-    color: var(--ar-text-primary);
-    margin: 4px 0;
-}
-
-.ar-kpi-sub {
-    font-size: 0.78rem;
-    color: var(--ar-text-secondary);
-}
-"""
-
-_PLOTLY_LAYOUT_BASE: dict[str, Any] = {
-    "paper_bgcolor": "#111827",
-    "plot_bgcolor": "#0b1020",
-    "font": {"color": "#f3f4f6", "family": "Inter, system-ui, sans-serif", "size": 12},
-    "margin": {"l": 48, "r": 24, "t": 44, "b": 42},
-    "legend": {"bgcolor": "rgba(17,24,39,0.7)", "bordercolor": "#2b364d", "borderwidth": 1},
-}
-
-
-# ---------------------------------------------------------------------------
-# Rendering Helpers
-# ---------------------------------------------------------------------------
-def _escape_multiline(text: str) -> str:
-    return html.escape(text or "")
-
-
-def render_turn_feed(turns: list[TurnRecord]) -> str:
-    """Render the live discussion feed as safe escaped HTML cards."""
-    if not turns:
-        return (
-            '<div class="ar-turn-card" style="border-left-color:#64748b;">'
-            '<div class="ar-turn-body">No turns yet. Configure a problem and click '
-            "<strong>Start</strong> to launch the room.</div></div>"
-        )
-
-    cards: list[str] = ['<div class="ar-feed">']
-    for turn in turns:
-        color = ROLE_COLORS.get(turn.role, "#38bdf8")
-        role_label = html.escape(turn.role.upper())
-        name = html.escape(turn.agent_name)
-        model = html.escape(turn.model_id)
-        meta_bits = [
-            f'<span class="ar-role-pill" style="background:{color};">{role_label}</span>',
-            f'<span class="ar-agent-name">{name}</span>',
-            f'<span class="ar-chip">{model}</span>',
-            f'<span class="ar-chip">Iter {turn.iteration}</span>',
-        ]
-        if turn.cost_usd > 0 or turn.latency_ms > 0:
-            meta_bits.append(f'<span class="ar-chip">${turn.cost_usd:.5f}</span>')
-            meta_bits.append(f'<span class="ar-chip">{turn.latency_ms:.0f} ms</span>')
-        if turn.tokens_per_sec > 0:
-            meta_bits.append(f'<span class="ar-chip">{turn.tokens_per_sec:.1f} tok/s</span>')
-        if turn.challenger_verdict and turn.challenger_severity is not None:
-            v_color = VERDICT_COLORS.get(turn.challenger_verdict, "#f59e0b")
-            s_color = SEVERITY_COLORS.get(turn.challenger_severity, "#f59e0b")
-            meta_bits.append(
-                f'<span class="ar-role-pill" style="background:{v_color};">'
-                f"{html.escape(turn.challenger_verdict)}</span>"
-            )
-            meta_bits.append(
-                f'<span class="ar-chip" style="border-color:{s_color};color:{s_color};">'
-                f"Severity {turn.challenger_severity}/5</span>"
-            )
-
-        body_html = _escape_multiline(turn.raw_output)
-        reasoning_html = ""
-        if turn.reasoning_content:
-            reasoning_html = (
-                '<details class="ar-reasoning">'
-                "<summary>Show reasoning chain</summary>"
-                f"<pre>{_escape_multiline(turn.reasoning_content)}</pre>"
-                "</details>"
-            )
-
-        cards.append(
-            f'<div class="ar-turn-card" style="border-left-color:{color};">'
-            f'<div class="ar-turn-meta">{"".join(meta_bits)}</div>'
-            f'<div class="ar-turn-body">{body_html}</div>'
-            f"{reasoning_html}"
-            "</div>"
-        )
-    cards.append("</div>")
-    return "\n".join(cards)
-
-
-def render_blackboard_markdown(board: BlackboardState | dict[str, Any] | None) -> str:
-    """Format a BlackboardState snapshot as readable Markdown."""
-    if not board:
-        return "_No Blackboard snapshot available yet._"
-    if isinstance(board, dict):
-        iteration = board.get("iteration", 0)
-        solution = board.get("current_solution", "") or "_No solution drafted yet._"
-        open_issues = board.get("open_issues", [])
-        resolved = board.get("resolved_decisions", [])
-        assumptions = board.get("key_assumptions", [])
-    else:
-        iteration = board.iteration
-        solution = board.current_solution or "_No solution drafted yet._"
-        open_issues = board.open_issues
-        resolved = board.resolved_decisions
-        assumptions = board.key_assumptions
-
-    issues_md = "\n".join(f"- {item}" for item in open_issues) or "- _(none)_"
-    resolved_md = "\n".join(f"- {item}" for item in resolved) or "- _(none)_"
-    assumptions_md = "\n".join(f"- {item}" for item in assumptions) or "- _(none)_"
-
-    return (
-        f"## Blackboard Snapshot — Iteration {iteration}\n\n"
-        f"### Current Solution\n{solution}\n\n"
-        f"### Open Issues\n{issues_md}\n\n"
-        f"### Resolved Decisions\n{resolved_md}\n\n"
-        f"### Key Assumptions\n{assumptions_md}"
-    )
-
-
-def render_kpi_cards(summary: RunSummary | None) -> str:
-    """Render live telemetry KPI cards as HTML."""
-    if summary is None:
-        summary = RunSummary(run_id="idle", status="running", max_iterations=0)
-
-    sev_text = f"{summary.latest_severity}/5" if summary.latest_severity is not None else "—"
-    verdict_text = summary.latest_verdict or "—"
-    sev_color = (
-        SEVERITY_COLORS.get(summary.latest_severity, "#9ca3af")
-        if summary.latest_severity is not None
-        else "#9ca3af"
-    )
-    iter_display = (
-        f"{summary.current_iteration} / {summary.max_iterations}"
-        if summary.max_iterations > 0
-        else "0 / 0"
-    )
-
-    return f"""
-<div class="ar-kpi-grid">
-  <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Total Cost (USD)</div>
-    <div class="ar-kpi-value">${summary.total_cost_usd:.4f}</div>
-    <div class="ar-kpi-sub">Est. final: ${summary.estimated_final_cost_usd:.4f} · Status: {html.escape(summary.status)}</div>
-  </div>
-  <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Total Tokens</div>
-    <div class="ar-kpi-value">{summary.total_tokens:,}</div>
-    <div class="ar-kpi-sub">In: {summary.prompt_tokens:,} · Out: {summary.completion_tokens:,} · Reas: {summary.reasoning_tokens:,} · Cache: {summary.cached_tokens:,}</div>
-  </div>
-  <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Latency & Speed</div>
-    <div class="ar-kpi-value">{summary.avg_latency_ms:.0f} ms</div>
-    <div class="ar-kpi-sub">Avg speed: {summary.avg_tokens_per_sec:.1f} tok/s</div>
-  </div>
-  <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Iteration & Challenger</div>
-    <div class="ar-kpi-value" style="color:{sev_color};">{iter_display}</div>
-    <div class="ar-kpi-sub">Latest verdict: {html.escape(verdict_text)} · Severity: {sev_text}</div>
-  </div>
-</div>
-"""
-
-
-def _empty_figure(title: str, note: str = "No telemetry yet") -> go.Figure:
-    fig = go.Figure()
-    fig.add_annotation(
-        text=note,
-        x=0.5,
-        y=0.5,
-        xref="paper",
-        yref="paper",
-        showarrow=False,
-        font={"color": "#9ca3af", "size": 14},
-    )
-    fig.update_layout(
-        title=title,
-        xaxis={"visible": False},
-        yaxis={"visible": False},
-        **_PLOTLY_LAYOUT_BASE,
-    )
-    return fig
-
-
-def build_tokens_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Stacked bar chart of Input, Output, and Reasoning tokens per iteration."""
-    llm_turns = [t for t in turns if t.role in {"leader", "worker", "challenger"}]
-    if not llm_turns:
-        return _empty_figure("Tokens per Iteration")
-
-    df = pd.DataFrame([t.model_dump() for t in llm_turns])
-    grouped = (
-        df.groupby("iteration", as_index=False)[
-            ["prompt_tokens", "completion_tokens", "reasoning_tokens"]
-        ]
-        .sum()
-        .sort_values("iteration")
-    )
-    fig = go.Figure()
-    fig.add_bar(
-        x=grouped["iteration"],
-        y=grouped["prompt_tokens"],
-        name="Input",
-        marker_color="#38bdf8",
-    )
-    fig.add_bar(
-        x=grouped["iteration"],
-        y=grouped["completion_tokens"],
-        name="Output",
-        marker_color="#a78bfa",
-    )
-    fig.add_bar(
-        x=grouped["iteration"],
-        y=grouped["reasoning_tokens"],
-        name="Reasoning",
-        marker_color="#f59e0b",
-    )
-    fig.update_layout(
-        title="Tokens per Iteration",
-        barmode="stack",
-        xaxis_title="Iteration",
-        yaxis_title="Tokens",
-        xaxis={"dtick": 1, "gridcolor": "#1f2937"},
-        yaxis={"gridcolor": "#1f2937"},
-        **_PLOTLY_LAYOUT_BASE,
-    )
-    return fig
-
-
-def build_challenger_pulse_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Line chart tracking Challenger severity (1–5) across iterations."""
-    chal_turns = [t for t in turns if t.challenger_severity is not None]
-    if not chal_turns:
-        return _empty_figure("Challenger Pulse (Severity 1–5)")
-
-    x_vals = [t.iteration for t in chal_turns]
-    y_vals = [t.challenger_severity for t in chal_turns]
-    verdicts = [t.challenger_verdict or "" for t in chal_turns]
-
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=x_vals,
-            y=y_vals,
-            mode="lines+markers+text",
-            name="Severity",
-            text=verdicts,
-            textposition="top center",
-            line={"color": "#fb7185", "width": 3},
-            marker={
-                "size": 10,
-                "color": [SEVERITY_COLORS.get(int(s or 3), "#f59e0b") for s in y_vals],
-                "line": {"color": "#f3f4f6", "width": 1},
-            },
-        )
-    )
-    fig.update_layout(
-        title="Challenger Pulse (Severity 1–5)",
-        xaxis_title="Iteration",
-        yaxis_title="Severity",
-        xaxis={"dtick": 1, "gridcolor": "#1f2937"},
-        yaxis={"range": [0.5, 5.5], "dtick": 1, "gridcolor": "#1f2937"},
-        **_PLOTLY_LAYOUT_BASE,
-    )
-    return fig
-
-
-def build_agent_cost_latency_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Dual subplot showing USD cost and average latency per agent / model."""
-    llm_turns = [t for t in turns if t.role in {"leader", "worker", "challenger"}]
-    if not llm_turns:
-        return _empty_figure("Cost & Latency per Agent / Model")
-
-    df = pd.DataFrame([t.model_dump() for t in llm_turns])
-    df["label"] = df["agent_name"] + "<br>(" + df["model_id"] + ")"
-    grouped = (
-        df.groupby("label", as_index=False)
-        .agg(cost_usd=("cost_usd", "sum"), avg_latency_ms=("latency_ms", "mean"))
-        .sort_values("cost_usd", ascending=False)
-    )
-    fig = make_subplots(
-        rows=1,
-        cols=2,
-        subplot_titles=("Total Cost (USD)", "Avg Latency (ms)"),
-        horizontal_spacing=0.14,
-    )
-    fig.add_bar(
-        x=grouped["label"],
-        y=grouped["cost_usd"],
-        name="Cost (USD)",
-        marker_color="#38bdf8",
-        row=1,
-        col=1,
-    )
-    fig.add_bar(
-        x=grouped["label"],
-        y=grouped["avg_latency_ms"],
-        name="Avg Latency (ms)",
-        marker_color="#a78bfa",
-        row=1,
-        col=2,
-    )
-    fig.update_layout(
-        title="Cost & Latency per Agent / Model",
-        showlegend=False,
-        **_PLOTLY_LAYOUT_BASE,
-    )
-    fig.update_yaxes(gridcolor="#1f2937")
-    return fig
-
-
-# ---------------------------------------------------------------------------
-# Benchmark & Comparison Helpers
-# ---------------------------------------------------------------------------
-def _extract_model_summary(run_row: dict[str, Any]) -> str:
-    try:
-        cfg = json.loads(run_row.get("config_json", "{}"))
-    except json.JSONDecodeError:
-        return "—"
-    models: list[str] = []
-    if cfg.get("leader_model"):
-        models.append(str(cfg["leader_model"]))
-    for m in cfg.get("worker_models", []) or []:
-        if m and str(m) not in models:
-            models.append(str(m))
-    if cfg.get("challenger_model") and str(cfg["challenger_model"]) not in models:
-        models.append(str(cfg["challenger_model"]))
-    return ", ".join(models) if models else "—"
-
-
-def format_run_choices(store: TelemetryStore) -> list[tuple[str, str]]:
-    """Return dropdown (label, run_id) pairs ordered newest first."""
-    choices: list[tuple[str, str]] = []
-    for row in store.list_runs():
-        created = str(row.get("created_at", ""))[:16].replace("T", " ")
-        label = (
-            f"{row.get('name', 'Untitled')} | {row.get('team_mode', '?')} | "
-            f"${float(row.get('total_cost_usd', 0.0)):.4f} | {row.get('status', '?')} ({created})"
-        )
-        choices.append((label, str(row["run_id"])))
-    return choices
-
-
-def build_comparison_outputs(
-    selected_run_ids: list[str],
-    store: TelemetryStore,
-) -> tuple[pd.DataFrame, go.Figure, str, str, str]:
-    """Build comparison table, combined severity/cost chart, and 3 Markdown columns."""
-    empty_df = pd.DataFrame(
-        columns=[
-            "Run Name",
-            "Models",
-            "Mode",
-            "Iterations",
-            "Total Cost ($)",
-            "Total Tokens",
-            "Avg tok/s",
-            "Final Verdict",
-            "Status",
-        ]
-    )
-    if not selected_run_ids:
-        return (
-            empty_df,
-            _empty_figure("Run Comparison: Severity & Cumulative Cost", "Select 1–3 runs to compare"),
-            "_Select a run to inspect its final Blackboard._",
-            "_Select a second run to compare._",
-            "_Select a third run to compare._",
-        )
-
-    rows_data: list[dict[str, Any]] = []
-    fig = make_subplots(
-        rows=1,
-        cols=2,
-        subplot_titles=("Challenger Severity Curve", "Cumulative Cost (USD)"),
-        horizontal_spacing=0.12,
-    )
-    col_markdowns: list[str] = []
-
-    for idx, run_id in enumerate(selected_run_ids[:3]):
-        details = store.get_run_details(run_id)
-        if not details:
-            continue
-        run_row = details["run"]
-        turns = details["turns"]
-        blackboards = details["blackboards"]
-        color = COMPARE_COLORS[idx % len(COMPARE_COLORS)]
-        label = f"{run_row.get('name', run_id)} ({run_id[:6]})"
-
-        speeds = [float(t.get("tokens_per_sec", 0.0) or 0.0) for t in turns if (t.get("tokens_per_sec") or 0) > 0]
-        avg_tps = sum(speeds) / len(speeds) if speeds else 0.0
-
-        rows_data.append(
-            {
-                "Run Name": run_row.get("name", run_id),
-                "Models": _extract_model_summary(run_row),
-                "Mode": run_row.get("team_mode", "?"),
-                "Iterations": f"{run_row.get('completed_iterations', 0)}/{run_row.get('max_iterations', 0)}",
-                "Total Cost ($)": round(float(run_row.get("total_cost_usd", 0.0)), 5),
-                "Total Tokens": int(run_row.get("total_tokens", 0)),
-                "Avg tok/s": round(avg_tps, 1),
-                "Final Verdict": run_row.get("final_verdict") or "—",
-                "Status": run_row.get("status", "?"),
-            }
-        )
-
-        # Severity curve
-        chal_x = [t["iteration"] for t in turns if t.get("challenger_severity") is not None]
-        chal_y = [t["challenger_severity"] for t in turns if t.get("challenger_severity") is not None]
-        if chal_x:
-            fig.add_trace(
-                go.Scatter(
-                    x=chal_x,
-                    y=chal_y,
-                    mode="lines+markers",
-                    name=label,
-                    legendgroup=label,
-                    line={"color": color, "width": 2.5},
-                ),
-                row=1,
-                col=1,
-            )
-
-        # Cumulative cost by iteration
-        iter_costs: dict[int, float] = {}
-        for t in turns:
-            it = int(t.get("iteration", 0))
-            iter_costs[it] = iter_costs.get(it, 0.0) + float(t.get("cost_usd", 0.0) or 0.0)
-        if iter_costs:
-            xs = sorted(iter_costs.keys())
-            ys: list[float] = []
-            running = 0.0
-            for it in xs:
-                running += iter_costs[it]
-                ys.append(running)
-            fig.add_trace(
-                go.Scatter(
-                    x=xs,
-                    y=ys,
-                    mode="lines+markers",
-                    name=label,
-                    legendgroup=label,
-                    showlegend=False,
-                    line={"color": color, "width": 2.5, "dash": "solid"},
-                ),
-                row=1,
-                col=2,
-            )
-
-        final_bb = blackboards[-1]["state"] if blackboards else None
-        col_markdowns.append(
-            f"### {label}\n"
-            f"**Status:** `{run_row.get('status')}` · **Cost:** `${float(run_row.get('total_cost_usd', 0.0)):.4f}`\n\n"
-            + render_blackboard_markdown(final_bb)
-        )
-
-    while len(col_markdowns) < 3:
-        col_markdowns.append("_No run selected for this slot._")
-
-    fig.update_layout(
-        title="Run Comparison: Severity & Cumulative Cost",
-        **_PLOTLY_LAYOUT_BASE,
-    )
-    fig.update_xaxes(title_text="Iteration", dtick=1, gridcolor="#1f2937")
-    fig.update_yaxes(title_text="Severity (1–5)", range=[0.5, 5.5], dtick=1, gridcolor="#1f2937", row=1, col=1)
-    fig.update_yaxes(title_text="USD", gridcolor="#1f2937", row=1, col=2)
-
-    df = pd.DataFrame(rows_data) if rows_data else empty_df
-    return df, fig, col_markdowns[0], col_markdowns[1], col_markdowns[2]
-
-
-# ---------------------------------------------------------------------------
-# Gradio App Builder
-# ---------------------------------------------------------------------------
 def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
     """Build and return the Agent Room Gradio Blocks application."""
     store = store or TelemetryStore()
@@ -701,11 +92,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
     if "css" in blocks_sig.parameters:
         blocks_kwargs["css"] = CUSTOM_CSS
     if "theme" in blocks_sig.parameters:
-        blocks_kwargs["theme"] = gr.themes.Base(
-            primary_hue="sky",
-            secondary_hue="violet",
-            neutral_hue="slate",
-        )
+        blocks_kwargs["theme"] = _default_theme()
 
     with gr.Blocks(**blocks_kwargs) as demo:
         session_id_state = gr.State(value=lambda: uuid4().hex)
@@ -722,9 +109,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         )
 
         with gr.Tabs():
-            # ==============================================================
             # Tab 1: Live Room (Control & Discussion)
-            # ==============================================================
             with gr.Tab("Live Room"):
                 with gr.Row():
                     with gr.Column(scale=4):
@@ -842,13 +227,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                                     value=0,
                                     interactive=True,
                                 )
-                                blackboard_view = gr.Markdown(
-                                    value=render_blackboard_markdown(None)
-                                )
+                                blackboard_view = gr.Markdown(value=render_blackboard_markdown(None))
 
-            # ==============================================================
             # Tab 2: Live Telemetry & Analytics
-            # ==============================================================
             with gr.Tab("Live Telemetry & Analytics"):
                 kpi_html = gr.HTML(value=render_kpi_cards(None))
                 with gr.Row():
@@ -856,9 +237,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     pulse_plot = gr.Plot(value=build_challenger_pulse_chart([]))
                 agent_cost_plot = gr.Plot(value=build_agent_cost_latency_chart([]))
 
-            # ==============================================================
             # Tab 3: Benchmark & Compare Runs
-            # ==============================================================
             with gr.Tab("Benchmark & Compare Runs"):
                 with gr.Row():
                     compare_selector = gr.Dropdown(
@@ -869,12 +248,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     )
                     refresh_runs_btn = gr.Button("Refresh Runs", scale=1)
 
-                compare_table = gr.Dataframe(
-                    label="Comparison Table",
-                    interactive=False,
-                )
+                compare_table = gr.Dataframe(label="Comparison Table", interactive=False)
                 compare_plot = gr.Plot(
-                    value=_empty_figure(
+                    value=empty_figure(
                         "Run Comparison: Severity & Cumulative Cost",
                         "Select 1–3 runs to compare",
                     )
@@ -903,9 +279,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 export_file = gr.File(label="Download Export")
                 export_status = gr.Markdown("")
 
-        # ------------------------------------------------------------------
-        # Event Handlers
-        # ------------------------------------------------------------------
+        # Event handlers
         async def handle_start(
             session_id: str,
             name: str,
@@ -1029,24 +403,16 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             choices = format_run_choices(store)
             return gr.update(choices=choices), gr.update(choices=choices)
 
-        def handle_compare(selected_ids: list[str] | None) -> tuple[Any, ...]:
-            return build_comparison_outputs(selected_ids or [], store)
-
-        def handle_export_csv(run_id: str | None, include_text: bool) -> tuple[str | None, str]:
+        def handle_export(run_id: str | None, fmt: str, include_text: bool = False) -> tuple[str | None, str]:
             if not run_id:
                 return None, "_Select a run to export._"
             try:
-                path = store.export_run_csv(run_id, include_text=bool(include_text))
-                return path, f"Exported CSV: `{path}`"
-            except Exception as exc:
-                return None, f"Export failed: {exc}"
-
-        def handle_export_jsonl(run_id: str | None) -> tuple[str | None, str]:
-            if not run_id:
-                return None, "_Select a run to export._"
-            try:
-                path = store.export_run_jsonl(run_id)
-                return path, f"Exported JSONL: `{path}`"
+                path = (
+                    store.export_run_csv(run_id, include_text=include_text)
+                    if fmt == "csv"
+                    else store.export_run_jsonl(run_id)
+                )
+                return path, f"Exported {fmt.upper()}: `{path}`"
             except Exception as exc:
                 return None, f"Export failed: {exc}"
 
@@ -1083,7 +449,6 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 export_run_selector,
             ],
         )
-
         stop_btn.click(fn=handle_stop, inputs=[session_id_state], outputs=[status_banner])
         hitl_btn.click(
             fn=handle_hitl,
@@ -1095,24 +460,23 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             inputs=[timeline_slider, blackboards_state],
             outputs=[blackboard_view],
         )
-
         refresh_runs_btn.click(
             fn=handle_refresh_runs,
             inputs=[],
             outputs=[compare_selector, export_run_selector],
         )
         compare_selector.change(
-            fn=handle_compare,
+            fn=lambda ids: build_comparison_outputs(ids or [], store),
             inputs=[compare_selector],
             outputs=[compare_table, compare_plot, compare_col_1, compare_col_2, compare_col_3],
         )
         export_csv_btn.click(
-            fn=handle_export_csv,
+            fn=lambda rid, inc: handle_export(rid, "csv", bool(inc)),
             inputs=[export_run_selector, export_include_text],
             outputs=[export_file, export_status],
         )
         export_jsonl_btn.click(
-            fn=handle_export_jsonl,
+            fn=lambda rid: handle_export(rid, "jsonl"),
             inputs=[export_run_selector],
             outputs=[export_file, export_status],
         )
@@ -1133,11 +497,7 @@ def main() -> None:
     if "css" not in blocks_sig.parameters and "css" in launch_sig.parameters:
         launch_kwargs["css"] = CUSTOM_CSS
     if "theme" not in blocks_sig.parameters and "theme" in launch_sig.parameters:
-        launch_kwargs["theme"] = gr.themes.Base(
-            primary_hue="sky",
-            secondary_hue="violet",
-            neutral_hue="slate",
-        )
+        launch_kwargs["theme"] = _default_theme()
     demo.queue().launch(**launch_kwargs)
 
 

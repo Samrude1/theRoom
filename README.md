@@ -49,19 +49,27 @@
 .
 ├── agent_room/
 │   ├── .env.example          # Environment variable template (OPENROUTER_API_KEY)
+│   ├── pytest.ini            # Pytest async fixture loop scope configuration
 │   ├── requirements.txt      # Python dependencies
 │   ├── config.py             # OpenRouter settings, defaults, paths, color tokens
 │   ├── schemas.py            # Pydantic v2 models (RunConfig, AgentConfig, BlackboardState, TurnRecord, ...)
-│   ├── telemetry.py          # SQLite persistence, queries, CSV/JSONL export
+│   ├── telemetry.py          # SQLite persistence, queries, hardened CSV/JSONL export
 │   ├── prompts.py            # System prompts (Leader, Recruiter, Workers, locked Challenger) & context builders
-│   ├── engine.py             # Async OpenRouter engine, RunControl, Blackboard + Sliding Window loop
-│   ├── app.py                # Dark-mode Gradio UI (3 tabs)
+│   ├── llm_client.py         # OpenRouter AsyncOpenAI client & usage-accounting wrapper
+│   ├── parsers.py            # Robust JSON extraction & structured output parsers with fallbacks
+│   ├── engine.py             # Async orchestration loop, RunControl, Blackboard + Sliding Window state machine
+│   ├── app.py                # Gradio UI wiring, session RunControl registry, and server entrypoint
+│   ├── ui/
+│   │   ├── __init__.py       # Barrel exports for UI helpers
+│   │   ├── styles.py         # Dark technical lab CSS & shared Plotly layout tokens
+│   │   ├── renderers.py      # Escaped HTML turn feed, Blackboard Markdown, and KPI card renderers
+│   │   └── charts.py         # Plotly telemetry charts & multi-run comparison helpers
 │   └── tests/
 │       └── test_smoke.py     # Smoke tests with mocked AsyncOpenAI client
 ├── docs/
 │   └── specs.md              # Original project specification
 └── .agents/
-    └── blueprint/            # PRD, architecture, style guide, and project status
+    └── blueprint/            # PRD, architecture, style guide, security audit, and project status
 ```
 
 ---
@@ -109,7 +117,7 @@ The UI provides quick-select presets and allows entering **any** OpenRouter mode
 The test suite verifies SQLite persistence, CSV/JSONL exports, 2-iteration runs in both `fixed` and `dynamic` team modes (including the locked Challenger and Human-in-the-Loop injection), graceful stop handling, and Gradio UI construction using a mocked OpenRouter client:
 
 ```powershell
-.venv\Scripts\pytest agent_room\tests\test_smoke.py -v
+.venv\Scripts\pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v
 ```
 
 ---
