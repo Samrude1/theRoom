@@ -1,0 +1,51 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Build output
+dist/
+build/
+.next/
+.nuxt/
+.svelte-kit/
+.output/
+out/
+
+# Deployment
+.vercel/
+.netlify/
+
+# Testing
+coverage/
+
+# Logs & temp
+*.log
+*.tmp
+npm-debug.log*
+
+# Python / Agent Room
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+agent_room/runs.db
+agent_room/runs.db-journal
+agent_room/runs.db-wal
+agent_room/runs.db-shm
+agent_room/exports/
+

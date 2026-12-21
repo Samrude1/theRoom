@@ -1,0 +1,419 @@
+"""SQLite telemetry persistence, querying, and CSV/JSONL export for Agent Room."""
+
+from __future__ import annotations
+
+import csv
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from config import DB_PATH, EXPORTS_DIR
+from schemas import BlackboardState, RunConfig, TurnRecord, utc_now_iso
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    name TEXT NOT NULL,
+    problem_statement TEXT NOT NULL,
+    success_criteria TEXT DEFAULT '',
+    team_mode TEXT NOT NULL,
+    max_iterations INTEGER NOT NULL,
+    max_budget_usd REAL NOT NULL,
+    config_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    total_cost_usd REAL NOT NULL DEFAULT 0.0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    completed_iterations INTEGER NOT NULL DEFAULT 0,
+    final_verdict TEXT
+);
+
+CREATE TABLE IF NOT EXISTS turns (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    timestamp TEXT NOT NULL,
+    iteration INTEGER NOT NULL,
+    turn_index INTEGER NOT NULL,
+    agent_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    raw_output TEXT NOT NULL,
+    reasoning_content TEXT,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    latency_ms REAL NOT NULL DEFAULT 0.0,
+    tokens_per_sec REAL NOT NULL DEFAULT 0.0,
+    challenger_severity INTEGER,
+    challenger_verdict TEXT,
+    input_messages_json TEXT NOT NULL DEFAULT '[]',
+    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_turns_run_iter
+ON turns(run_id, iteration, turn_index);
+
+CREATE TABLE IF NOT EXISTS blackboard_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    iteration INTEGER NOT NULL,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_blackboard_run_iter
+ON blackboard_snapshots(run_id, iteration);
+"""
+
+_CSV_BASE_COLUMNS = [
+    "id",
+    "run_id",
+    "timestamp",
+    "iteration",
+    "turn_index",
+    "agent_name",
+    "role",
+    "model_id",
+    "prompt_tokens",
+    "completion_tokens",
+    "reasoning_tokens",
+    "cached_tokens",
+    "cost_usd",
+    "latency_ms",
+    "tokens_per_sec",
+    "challenger_severity",
+    "challenger_verdict",
+]
+
+_CSV_TEXT_COLUMNS = ["raw_output", "reasoning_content"]
+
+
+class TelemetryStore:
+    """Parameterized SQLite storage layer for Agent Room runs and telemetry."""
+
+    def __init__(self, db_path: Path | str = DB_PATH, exports_dir: Path | str = EXPORTS_DIR) -> None:
+        self.db_path = Path(db_path)
+        self.exports_dir = Path(exports_dir)
+        self.init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    def init_db(self) -> None:
+        """Create required SQLite tables and indexes if they do not exist."""
+        with self._connect() as conn:
+            conn.executescript(_SCHEMA_SQL)
+
+    def save_run(self, config: RunConfig, status: str = "running") -> None:
+        """Insert or replace a run record in the database."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO runs (
+                    run_id, created_at, name, problem_statement, success_criteria,
+                    team_mode, max_iterations, max_budget_usd, config_json, status,
+                    total_cost_usd, total_tokens, completed_iterations, final_verdict
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    config.run_id,
+                    utc_now_iso(),
+                    config.name,
+                    config.problem_statement,
+                    config.success_criteria,
+                    config.team_mode,
+                    config.max_iterations,
+                    config.max_budget_usd,
+                    config.model_dump_json(),
+                    status,
+                    0.0,
+                    0,
+                    0,
+                    None,
+                ),
+            )
+
+    def update_run_stats(
+        self,
+        run_id: str,
+        *,
+        status: str | None = None,
+        total_cost_usd: float | None = None,
+        total_tokens: int | None = None,
+        completed_iterations: int | None = None,
+        final_verdict: str | None = None,
+        config: RunConfig | None = None,
+    ) -> None:
+        """Update aggregate statistics or status for a run."""
+        updates: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            updates.append("status = ?")
+            params.append(status)
+        if total_cost_usd is not None:
+            updates.append("total_cost_usd = ?")
+            params.append(total_cost_usd)
+        if total_tokens is not None:
+            updates.append("total_tokens = ?")
+            params.append(total_tokens)
+        if completed_iterations is not None:
+            updates.append("completed_iterations = ?")
+            params.append(completed_iterations)
+        if final_verdict is not None:
+            updates.append("final_verdict = ?")
+            params.append(final_verdict)
+        if config is not None:
+            updates.append("config_json = ?")
+            params.append(config.model_dump_json())
+
+        if not updates:
+            return
+
+        params.append(run_id)
+        sql = f"UPDATE runs SET {', '.join(updates)} WHERE run_id = ?"
+        with self._connect() as conn:
+            conn.execute(sql, params)
+
+    def save_turn(
+        self,
+        turn: TurnRecord,
+        input_messages: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Persist a single turn record alongside its exact input messages."""
+        input_messages_json = json.dumps(input_messages or [], ensure_ascii=False)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO turns (
+                    id, run_id, timestamp, iteration, turn_index, agent_name, role,
+                    model_id, raw_output, reasoning_content, prompt_tokens,
+                    completion_tokens, reasoning_tokens, cached_tokens, cost_usd,
+                    latency_ms, tokens_per_sec, challenger_severity,
+                    challenger_verdict, input_messages_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn.id,
+                    turn.run_id,
+                    turn.timestamp,
+                    turn.iteration,
+                    turn.turn_index,
+                    turn.agent_name,
+                    turn.role,
+                    turn.model_id,
+                    turn.raw_output,
+                    turn.reasoning_content,
+                    turn.prompt_tokens,
+                    turn.completion_tokens,
+                    turn.reasoning_tokens,
+                    turn.cached_tokens,
+                    turn.cost_usd,
+                    turn.latency_ms,
+                    turn.tokens_per_sec,
+                    turn.challenger_severity,
+                    turn.challenger_verdict,
+                    input_messages_json,
+                ),
+            )
+
+    def save_blackboard(self, run_id: str, state: BlackboardState) -> None:
+        """Persist a BlackboardState snapshot for a given iteration."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO blackboard_snapshots (run_id, iteration, state_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    state.iteration,
+                    state.model_dump_json(),
+                    utc_now_iso(),
+                ),
+            )
+
+    def list_runs(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Return saved runs ordered from newest to oldest with aggregate speed."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    r.*,
+                    (
+                        SELECT AVG(t.tokens_per_sec)
+                        FROM turns t
+                        WHERE t.run_id = r.run_id AND t.tokens_per_sec > 0
+                    ) AS avg_tokens_per_sec
+                FROM runs r
+                ORDER BY r.created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["avg_tokens_per_sec"] = float(item["avg_tokens_per_sec"] or 0.0)
+            results.append(item)
+        return results
+
+    def get_run_details(self, run_id: str) -> dict[str, Any] | None:
+        """Return full run metadata, all turns, and all blackboard snapshots."""
+        with self._connect() as conn:
+            run_row = conn.execute(
+                "SELECT * FROM runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if run_row is None:
+                return None
+
+            turn_rows = conn.execute(
+                """
+                SELECT * FROM turns
+                WHERE run_id = ?
+                ORDER BY iteration ASC, turn_index ASC, timestamp ASC
+                """,
+                (run_id,),
+            ).fetchall()
+
+            bb_rows = conn.execute(
+                """
+                SELECT iteration, state_json, created_at
+                FROM blackboard_snapshots
+                WHERE run_id = ?
+                ORDER BY iteration ASC, id ASC
+                """,
+                (run_id,),
+            ).fetchall()
+
+        run_dict = dict(run_row)
+        try:
+            run_dict["config"] = json.loads(run_dict["config_json"])
+        except json.JSONDecodeError:
+            run_dict["config"] = {}
+
+        turns = [dict(row) for row in turn_rows]
+        blackboards: list[dict[str, Any]] = []
+        for row in bb_rows:
+            try:
+                state = json.loads(row["state_json"])
+            except json.JSONDecodeError:
+                state = {}
+            blackboards.append(
+                {
+                    "iteration": row["iteration"],
+                    "created_at": row["created_at"],
+                    "state": state,
+                }
+            )
+
+        return {
+            "run": run_dict,
+            "turns": turns,
+            "blackboards": blackboards,
+        }
+
+    def export_run_jsonl(self, run_id: str) -> str:
+        """Export complete raw run data (metadata, turns, snapshots) to JSONL."""
+        details = self.get_run_details(run_id)
+        if details is None:
+            raise ValueError(f"Run not found: {run_id}")
+
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        out_path = self.exports_dir / f"run_{run_id}.jsonl"
+        with out_path.open("w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"record_type": "run", **details["run"]}, ensure_ascii=False) + "\n")
+            for turn in details["turns"]:
+                record = dict(turn)
+                try:
+                    record["input_messages"] = json.loads(record.get("input_messages_json", "[]"))
+                except json.JSONDecodeError:
+                    record["input_messages"] = []
+                fh.write(json.dumps({"record_type": "turn", **record}, ensure_ascii=False) + "\n")
+            for snap in details["blackboards"]:
+                fh.write(
+                    json.dumps({"record_type": "blackboard_snapshot", **snap}, ensure_ascii=False)
+                    + "\n"
+                )
+        return str(out_path.resolve())
+
+    def export_run_csv(self, run_id: str, include_text: bool = False) -> str:
+        """Export tabular turn telemetry to CSV (optionally including message texts)."""
+        details = self.get_run_details(run_id)
+        if details is None:
+            raise ValueError(f"Run not found: {run_id}")
+
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        out_path = self.exports_dir / f"run_{run_id}.csv"
+        columns = list(_CSV_BASE_COLUMNS)
+        if include_text:
+            columns.extend(_CSV_TEXT_COLUMNS)
+
+        with out_path.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
+            writer.writeheader()
+            for turn in details["turns"]:
+                writer.writerow(turn)
+        return str(out_path.resolve())
+
+
+# Module-level convenience wrappers matching the specification API.
+def init_db(db_path: Path | str = DB_PATH) -> None:
+    TelemetryStore(db_path=db_path).init_db()
+
+
+def save_run(config: RunConfig, status: str = "running", db_path: Path | str = DB_PATH) -> None:
+    TelemetryStore(db_path=db_path).save_run(config, status=status)
+
+
+def update_run_stats(run_id: str, db_path: Path | str = DB_PATH, **kwargs: Any) -> None:
+    TelemetryStore(db_path=db_path).update_run_stats(run_id, **kwargs)
+
+
+def save_turn(
+    turn: TurnRecord,
+    input_messages: list[dict[str, Any]] | None = None,
+    db_path: Path | str = DB_PATH,
+) -> None:
+    TelemetryStore(db_path=db_path).save_turn(turn, input_messages=input_messages)
+
+
+def save_blackboard(run_id: str, state: BlackboardState, db_path: Path | str = DB_PATH) -> None:
+    TelemetryStore(db_path=db_path).save_blackboard(run_id, state)
+
+
+def list_runs(limit: int = 200, db_path: Path | str = DB_PATH) -> list[dict[str, Any]]:
+    return TelemetryStore(db_path=db_path).list_runs(limit=limit)
+
+
+def get_run_details(run_id: str, db_path: Path | str = DB_PATH) -> dict[str, Any] | None:
+    return TelemetryStore(db_path=db_path).get_run_details(run_id)
+
+
+def export_run_jsonl(
+    run_id: str,
+    db_path: Path | str = DB_PATH,
+    exports_dir: Path | str = EXPORTS_DIR,
+) -> str:
+    return TelemetryStore(db_path=db_path, exports_dir=exports_dir).export_run_jsonl(run_id)
+
+
+def export_run_csv(
+    run_id: str,
+    include_text: bool = False,
+    db_path: Path | str = DB_PATH,
+    exports_dir: Path | str = EXPORTS_DIR,
+) -> str:
+    return TelemetryStore(db_path=db_path, exports_dir=exports_dir).export_run_csv(
+        run_id, include_text=include_text
+    )
