@@ -129,3 +129,6 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Updated `_LLM_ROLES` in `ui/charts.py` and `report.py` to include `peer` and `summarizer`; added `Peers`/`Summarizer` to the turn filter.
   - Added `context_window_rounds = 2` (Round 1 + last 2 rounds) and `target_words_per_turn = 250` for bounded multi-round Peer discussions.
   - Removed the Light Theme toggle and hid Team-only options (`Iterations`, `Repeat Runs`, `Early Stopping`) in Peer mode. Total suite: **25 passed** in `8.74s` (0 warnings).
+- **README Sync & Pro Peer Analytics (`b404b65`, `cdfbbbb`)**:
+  - Updated `README.md` with Peer Discussion Room, reliability features, catalog search/badges, updated structure, and 25-test suite command.
+  - Added **Load Saved Run** selector to Tab 2 (`Live Telemetry & Analytics`) and `build_peer_verbosity_chart()` / `build_pulse_or_peer_chart()` in `ui/charts.py`. Total suite: **25 passed** in `11.74s` (0 warnings).
