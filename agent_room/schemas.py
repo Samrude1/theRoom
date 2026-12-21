@@ -75,6 +75,7 @@ class RunConfig(BaseModel):
         le=MAX_DISCUSSION_ROUNDS,
     )
     max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
+    max_output_tokens: int | None = Field(default=None, ge=1)
     early_stopping: bool = False
     leader_model: str = DEFAULT_LEADER_MODEL
     worker_models: list[str] = Field(
@@ -100,6 +101,7 @@ class ChallengerEvaluation(BaseModel):
     critique: str
     severity: int = Field(ge=1, le=5)
     verdict: VerdictType
+    parse_ok: bool = True
 
 
 class RecruitedWorker(BaseModel):
@@ -122,6 +124,7 @@ class LeaderSynthesis(BaseModel):
 
     summary: str
     blackboard: BlackboardState
+    parse_ok: bool = True
 
 
 class TurnRecord(BaseModel):
@@ -167,6 +170,7 @@ class RunSummary(BaseModel):
     latest_severity: int | None = None
     latest_verdict: str | None = None
     estimated_final_cost_usd: float = 0.0
+    parse_failures: int = 0
 
 
 class RoomEvent(BaseModel):

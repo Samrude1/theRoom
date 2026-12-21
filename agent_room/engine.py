@@ -335,8 +335,11 @@ async def _setup_team(
         ]
 
     recruit_msgs = build_recruitment_messages(config)
+    recruit_kwargs: dict[str, Any] = {"temperature": LEADER_TEMPERATURE}
+    if config.max_output_tokens is not None:
+        recruit_kwargs["max_tokens"] = config.max_output_tokens
     recruit_res = await call_openrouter(
-        client, config.leader_model, recruit_msgs, temperature=LEADER_TEMPERATURE
+        client, config.leader_model, recruit_msgs, **recruit_kwargs
     )
     if recruit_res.error:
         return None, [
@@ -417,9 +420,10 @@ async def _execute_agent_call(
     error_prefix: str,
 ) -> tuple[Any, RoomEvent | None]:
     """Execute one OpenRouter call, returning ``(llm_result, error_event_or_None)``."""
-    llm_res = await call_openrouter(
-        client, agent.model_id, messages, temperature=agent.temperature
-    )
+    call_kwargs: dict[str, Any] = {"temperature": agent.temperature}
+    if config.max_output_tokens is not None:
+        call_kwargs["max_tokens"] = config.max_output_tokens
+    llm_res = await call_openrouter(client, agent.model_id, messages, **call_kwargs)
     if llm_res.error:
         return llm_res, _make_error_event(
             store,
@@ -755,6 +759,16 @@ async def run_room(
                 break
 
             evaluation = parse_challenger_evaluation(chal_res.content)
+            if not evaluation.parse_ok:
+                tracker.summary.parse_failures += 1
+                yield RoomEvent(
+                    event_type="status",
+                    summary=tracker.snapshot(),
+                    message=(
+                        f"Iteration {iteration}: Challenger output was not valid JSON "
+                        "(defaulted to REVISE / severity 3)."
+                    ),
+                )
             previous_critique = (
                 f"[{evaluation.verdict} | Severity {evaluation.severity}/5]\n{evaluation.critique}"
             )
@@ -821,6 +835,16 @@ async def run_room(
                 break
 
             synthesis = parse_leader_synthesis(synth_res.content, iteration, board)
+            if not synthesis.parse_ok:
+                tracker.summary.parse_failures += 1
+                yield RoomEvent(
+                    event_type="status",
+                    summary=tracker.snapshot(),
+                    message=(
+                        f"Iteration {iteration}: Leader synthesis was not valid JSON "
+                        "(kept previous Blackboard snapshot)."
+                    ),
+                )
             board = synthesis.blackboard
             previous_summary = synthesis.summary
             tracker.summary.completed_iterations = iteration
@@ -851,6 +875,7 @@ async def run_room(
                 total_tokens=tracker.summary.total_tokens,
                 completed_iterations=tracker.summary.completed_iterations,
                 final_verdict=tracker.summary.latest_verdict,
+                parse_failures=tracker.summary.parse_failures,
             )
 
             if (
@@ -890,6 +915,7 @@ async def run_room(
             total_tokens=tracker.summary.total_tokens,
             completed_iterations=tracker.summary.completed_iterations,
             final_verdict=tracker.summary.latest_verdict,
+            parse_failures=tracker.summary.parse_failures,
         )
         if owns_client and client is not None:
             try:

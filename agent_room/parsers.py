@@ -94,6 +94,7 @@ def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
                 critique=critique,
                 severity=severity,
                 verdict=verdict,  # type: ignore[arg-type]
+                parse_ok=True,
             )
         except _PARSE_ERRORS:
             pass
@@ -101,6 +102,7 @@ def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
         critique=raw_output.strip() or "Challenger returned no structured critique.",
         severity=3,
         verdict="REVISE",
+        parse_ok=False,
     )
 
 
@@ -138,20 +140,16 @@ def parse_leader_synthesis(
                     str(data.get("summary", "")).strip()
                     or f"Completed synthesis for iteration {iteration}."
                 )
-                return LeaderSynthesis(summary=summary, blackboard=bb)
+                return LeaderSynthesis(summary=summary, blackboard=bb, parse_ok=True)
         except _PARSE_ERRORS:
             pass
 
-    fallback_bb = previous_board.model_copy(
-        update={
-            "iteration": iteration,
-            "current_solution": raw_output.strip() or previous_board.current_solution,
-        }
-    )
+    fallback_bb = previous_board.model_copy(update={"iteration": iteration})
     return LeaderSynthesis(
         summary=(
             raw_output.strip()[:600]
             or f"Completed iteration {iteration} (unstructured synthesis)."
         ),
         blackboard=fallback_bb,
+        parse_ok=False,
     )

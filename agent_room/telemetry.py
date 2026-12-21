@@ -149,6 +149,10 @@ class TelemetryStore:
                 conn.execute("ALTER TABLE runs ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
             if "notes" not in existing_cols:
                 conn.execute("ALTER TABLE runs ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+            if "parse_failures" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN parse_failures INTEGER NOT NULL DEFAULT 0"
+                )
 
     def update_run_metadata(self, run_id: str, tags: str = "", notes: str = "") -> None:
         """Update editable tags and notes for a saved run."""
@@ -235,6 +239,7 @@ class TelemetryStore:
         total_tokens: int | None = None,
         completed_iterations: int | None = None,
         final_verdict: str | None = None,
+        parse_failures: int | None = None,
         config: RunConfig | None = None,
     ) -> None:
         """Update aggregate statistics or status for a run."""
@@ -243,6 +248,9 @@ class TelemetryStore:
         if status is not None:
             updates.append("status = ?")
             params.append(status)
+        if parse_failures is not None:
+            updates.append("parse_failures = ?")
+            params.append(int(parse_failures))
         if total_cost_usd is not None:
             updates.append("total_cost_usd = ?")
             params.append(total_cost_usd)

@@ -88,6 +88,7 @@ def build_markdown_report(details: dict[str, Any], include_transcript: bool = Fa
     total_tokens = int(run.get("total_tokens") or 0)
     done_iters = int(run.get("completed_iterations") or 0)
     max_iters = int(run.get("max_iterations") or cfg.get("max_iterations") or 0)
+    parse_failures = int(run.get("parse_failures") or 0)
     call_time_ms = sum(float(t.get("latency_ms") or 0.0) for t in llm_turns)
 
     chal = [t for t in turns if t.get("challenger_severity") is not None]
@@ -133,6 +134,11 @@ def build_markdown_report(details: dict[str, Any], include_transcript: bool = Fa
         tldr.append(
             f"- **Slowest call:** {slowest.get('agent_name')} (`{slowest.get('model_id')}`), "
             f"iteration {slowest.get('iteration')}, {_fmt_duration(float(slowest['latency_ms']))}."
+        )
+    if parse_failures > 0:
+        tldr.append(
+            f"- **Parse warnings:** {parse_failures} structured output parse failure(s) "
+            "(previous Blackboard retained on synthesis fallback)."
         )
 
     parts: list[str] = [

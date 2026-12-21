@@ -31,5 +31,5 @@ jobs:
       - name: Syntax check
         run: python -m compileall -q agent_room
 
-      - name: Run smoke tests
-        run: pytest -c agent_room/pytest.ini agent_room/tests/test_smoke.py -v
+      - name: Run test suite
+        run: pytest -c agent_room/pytest.ini agent_room/tests -v
