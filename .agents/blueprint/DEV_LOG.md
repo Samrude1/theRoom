@@ -125,3 +125,7 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Added `agent_room/peer_prompts.py` and `agent_room/peer_engine.py` (parallel Blind Opening, seeded shuffled Round-Robin, separate Neutral 5-Section Summarizer, optional Attribution Check).
   - Wired **Room Mode** toggle, Peer persona panel, phase badges, 8-dropdown catalog sync, and **Peer Summary & Audit** sub-tab in `app.py` and `ui/{tabs,handlers,renderers}.py`.
   - Added `agent_room/tests/test_peer_room.py`. Total suite: **24 passed** in `9.41s` (0 warnings).
+- **Peer Telemetry, Anchored Sliding Window & UI Cleanup (`d88f425`, `cadcb09`)**:
+  - Updated `_LLM_ROLES` in `ui/charts.py` and `report.py` to include `peer` and `summarizer`; added `Peers`/`Summarizer` to the turn filter.
+  - Added `context_window_rounds = 2` (Round 1 + last 2 rounds) and `target_words_per_turn = 250` for bounded multi-round Peer discussions.
+  - Removed the Light Theme toggle and hid Team-only options (`Iterations`, `Repeat Runs`, `Early Stopping`) in Peer mode. Total suite: **25 passed** in `8.74s` (0 warnings).
