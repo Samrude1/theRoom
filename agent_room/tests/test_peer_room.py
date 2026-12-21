@@ -19,6 +19,13 @@ from engine import RunControl
 from llm_client import LLMCallResult
 from schemas import PeerAgentConfig, PeerRunConfig
 from telemetry import TelemetryStore
+from ui.charts import (
+    build_agent_cost_chart,
+    build_agent_latency_chart,
+    build_agent_summary_table,
+    build_iteration_summary_table,
+    build_tokens_chart,
+)
 
 
 @pytest.mark.asyncio
@@ -127,3 +134,11 @@ async def test_peer_room_blind_opening_shuffled_orders_summary_and_attribution(
     assert "round_order_index" in rows[0]
     phases = {r["phase"] for r in rows}
     assert {"blind_opening", "round_robin", "summary", "attribution_check"}.issubset(phases)
+
+    # Verify telemetry charts & tables populate for peer & summarizer roles.
+    turn_objs = [ev.turn for ev in events if ev.turn is not None]
+    assert len(build_tokens_chart(turn_objs).data) > 0
+    assert len(build_agent_cost_chart(turn_objs).data) > 0
+    assert len(build_agent_latency_chart(turn_objs).data) > 0
+    assert not build_agent_summary_table(turn_objs).empty
+    assert not build_iteration_summary_table(turn_objs).empty

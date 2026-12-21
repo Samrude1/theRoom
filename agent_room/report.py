@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_LLM_ROLES = {"leader", "worker", "challenger"}
+_LLM_ROLES = {"leader", "worker", "challenger", "peer", "summarizer"}
 _STATUS_ICONS = {
     "completed": "✅",
     "stopped": "⏹️",

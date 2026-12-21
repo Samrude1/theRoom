@@ -278,6 +278,8 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                                 ("Leader", "leader"),
                                 ("Workers", "worker"),
                                 ("Challenger", "challenger"),
+                                ("Peers", "peer"),
+                                ("Summarizer", "summarizer"),
                                 ("Errors", "error"),
                             ],
                             value="all",

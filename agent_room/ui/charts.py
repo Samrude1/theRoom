@@ -20,7 +20,7 @@ from .renderers import (
 )
 from .styles import PLOTLY_LAYOUT_BASE
 
-_LLM_ROLES = {"leader", "worker", "challenger"}
+_LLM_ROLES = {"leader", "worker", "challenger", "peer", "summarizer"}
 _COMPARE_COLUMNS = [
     "Run Name",
     "Score",
