@@ -173,6 +173,29 @@ def test_parsers_flag_malformed_json_and_preserve_blackboard() -> None:
     assert "```json" not in trunc_synth.summary
     assert trunc_synth.blackboard.current_solution == "Keep this valid solution."
 
+    md_output = (
+        "## Summary\nConsolidated the plan after Challenger review.\n\n"
+        "## Current Solution\n### Architecture\nUse Redis token bucket.\n\n"
+        "## Open Issues\n- Handle Redis failover\n\n"
+        "## Resolved Decisions\n- Adopt sliding window counters\n\n"
+        "## Key Assumptions\n- (none)\n"
+    )
+    md_synth = parse_leader_synthesis(md_output, iteration=2, previous_board=prev)
+    assert md_synth.parse_ok is True
+    assert md_synth.summary == "Consolidated the plan after Challenger review."
+    assert "Use Redis token bucket." in md_synth.blackboard.current_solution
+    assert md_synth.blackboard.open_issues == ["Handle Redis failover"]
+    assert md_synth.blackboard.resolved_decisions == ["Adopt sliding window counters"]
+    assert md_synth.blackboard.key_assumptions == []
+
+    md_chal = parse_challenger_evaluation(
+        "## Verdict\nREVISE\n\n## Severity\n4\n\n## Critique\nMissing Redis failover plan."
+    )
+    assert md_chal.parse_ok is True
+    assert md_chal.verdict == "REVISE"
+    assert md_chal.severity == 4
+    assert md_chal.critique == "Missing Redis failover plan."
+
     report_md = build_markdown_report(
         {
             "run": {

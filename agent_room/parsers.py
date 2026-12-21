@@ -80,8 +80,57 @@ def parse_recruitment_plan(raw_output: str, max_workers: int) -> RecruitmentPlan
     return RecruitmentPlan(workers=fallback_workers)
 
 
+_CHAL_HEADER_RE = re.compile(
+    r"^\s*#{1,3}\s*(Verdict|Severity|Critique)\s*:?\s*(.*)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _parse_markdown_challenger(raw_output: str) -> ChallengerEvaluation | None:
+    """Parse Markdown section-header Challenger evaluation into a ChallengerEvaluation."""
+    cleaned = raw_output.strip()
+    if not cleaned:
+        return None
+    sections: dict[str, list[str]] = {}
+    current_key: str | None = None
+    for line in cleaned.splitlines():
+        match = _CHAL_HEADER_RE.match(line)
+        if match:
+            current_key = match.group(1).lower()
+            sections.setdefault(current_key, [])
+            inline = match.group(2).strip()
+            if inline:
+                sections[current_key].append(inline)
+            continue
+        if current_key is not None:
+            sections[current_key].append(line)
+
+    if "verdict" not in sections and "severity" not in sections:
+        return None
+
+    verdict_raw = " ".join(sections.get("verdict", [])).upper()
+    verdict_match = re.search(r"\b(REJECT|REVISE|APPROVE)\b", verdict_raw)
+    if not verdict_match:
+        return None
+    verdict = verdict_match.group(1)
+
+    sev_raw = " ".join(sections.get("severity", []))
+    sev_match = re.search(r"\b([1-5])\b", sev_raw)
+    if not sev_match:
+        return None
+    severity = int(sev_match.group(1))
+
+    critique = "\n".join(sections.get("critique", [])).strip() or cleaned
+    return ChallengerEvaluation(
+        critique=critique,
+        severity=severity,
+        verdict=verdict,  # type: ignore[arg-type]
+        parse_ok=True,
+    )
+
+
 def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
-    """Parse Challenger JSON safely; default conservatively to REVISE / severity 3."""
+    """Parse Challenger output (JSON or Markdown headers); default to REVISE / severity 3."""
     data = extract_json_object(raw_output)
     if data:
         try:
@@ -98,6 +147,11 @@ def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
             )
         except _PARSE_ERRORS:
             pass
+
+    md_eval = _parse_markdown_challenger(raw_output)
+    if md_eval is not None:
+        return md_eval
+
     return ChallengerEvaluation(
         critique=raw_output.strip() or "Challenger returned no structured critique.",
         severity=3,
@@ -137,12 +191,93 @@ def _extract_fallback_summary(raw_output: str, iteration: int) -> str:
     )
 
 
+_SYNTHESIS_SECTION_MAP = {
+    "summary": "summary",
+    "current solution": "current_solution",
+    "open issues": "open_issues",
+    "resolved decisions": "resolved_decisions",
+    "key assumptions": "key_assumptions",
+}
+_SYNTHESIS_HEADER_RE = re.compile(
+    r"^\s*#{1,3}\s*(Summary|Current Solution|Open Issues|Resolved Decisions|Key Assumptions)\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def _parse_markdown_bullets(block: str) -> list[str]:
+    items: list[str] = []
+    for raw_line in block.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        line = re.sub(r"^(?:[-*+]\s+|\d+[.)]\s+)", "", line).strip()
+        if not line or line.lower() in {"(none)", "_(none)_", "none", "n/a", "-"}:
+            continue
+        items.append(line)
+    return items
+
+
+def _parse_markdown_synthesis(
+    raw_output: str,
+    iteration: int,
+    previous_board: BlackboardState,
+) -> LeaderSynthesis | None:
+    """Parse Markdown section-header synthesis output into a LeaderSynthesis."""
+    cleaned = raw_output.strip()
+    if not cleaned:
+        return None
+    sections: dict[str, list[str]] = {}
+    current_key: str | None = None
+    for line in cleaned.splitlines():
+        match = _SYNTHESIS_HEADER_RE.match(line)
+        if match:
+            current_key = _SYNTHESIS_SECTION_MAP[match.group(1).lower()]
+            sections.setdefault(current_key, [])
+            continue
+        if current_key is not None:
+            sections[current_key].append(line)
+
+    if not sections or ("summary" not in sections and "current_solution" not in sections):
+        return None
+
+    summary_text = "\n".join(sections.get("summary", [])).strip()
+    solution_text = "\n".join(sections.get("current_solution", [])).strip()
+    open_issues = (
+        _parse_markdown_bullets("\n".join(sections["open_issues"]))
+        if "open_issues" in sections
+        else list(previous_board.open_issues)
+    )
+    resolved_decisions = (
+        _parse_markdown_bullets("\n".join(sections["resolved_decisions"]))
+        if "resolved_decisions" in sections
+        else list(previous_board.resolved_decisions)
+    )
+    key_assumptions = (
+        _parse_markdown_bullets("\n".join(sections["key_assumptions"]))
+        if "key_assumptions" in sections
+        else list(previous_board.key_assumptions)
+    )
+
+    bb = BlackboardState(
+        iteration=iteration,
+        current_solution=solution_text or previous_board.current_solution,
+        open_issues=open_issues,
+        resolved_decisions=resolved_decisions,
+        key_assumptions=key_assumptions,
+    )
+    return LeaderSynthesis(
+        summary=summary_text or f"Completed synthesis for iteration {iteration}.",
+        blackboard=bb,
+        parse_ok=True,
+    )
+
+
 def parse_leader_synthesis(
     raw_output: str,
     iteration: int,
     previous_board: BlackboardState,
 ) -> LeaderSynthesis:
-    """Parse Leader synthesis JSON safely, preserving previous state on failure."""
+    """Parse Leader synthesis (JSON or Markdown sections), preserving previous state on failure."""
     data = extract_json_object(raw_output)
     if data:
         try:
@@ -174,6 +309,10 @@ def parse_leader_synthesis(
                 return LeaderSynthesis(summary=summary, blackboard=bb, parse_ok=True)
         except _PARSE_ERRORS:
             pass
+
+    md_parsed = _parse_markdown_synthesis(raw_output, iteration, previous_board)
+    if md_parsed is not None:
+        return md_parsed
 
     fallback_bb = previous_board.model_copy(update={"iteration": iteration})
     return LeaderSynthesis(

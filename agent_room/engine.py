@@ -862,7 +862,7 @@ async def run_room(
                     event_type="status",
                     summary=tracker.snapshot(),
                     message=(
-                        f"Iteration {iteration}: Leader synthesis was not valid JSON "
+                        f"Iteration {iteration}: Leader synthesis could not be parsed "
                         "(kept previous Blackboard snapshot)."
                     ),
                 )

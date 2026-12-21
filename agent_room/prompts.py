@@ -17,10 +17,10 @@ LEADER_SYSTEM_PROMPT = (
     "1. Keep the team anchored on the Pinned Goal and Success Criteria at all times.\n"
     "2. At the start of each iteration, define a sharp focus for the specialists based on "
     "the latest Blackboard state and the Challenger's previous critique.\n"
-    "3. At the end of each iteration, synthesize the discussion into an updated BlackboardState "
-    "JSON object without losing concrete details or unresolved issues.\n"
+    "3. At the end of each iteration, synthesize the discussion into updated Markdown Blackboard sections "
+    "without losing concrete details or unresolved issues.\n"
     "4. HARD RULE: You may never ignore, dismiss, or soften the Challenger's critical findings "
-    "(severity 3–5). Address every blocking issue explicitly in open_issues or resolve it with evidence."
+    "(severity 3–5). Address every blocking issue explicitly in Open Issues or resolve it with evidence."
 )
 
 RECRUITER_INSTRUCTIONS = (
@@ -73,13 +73,14 @@ CHALLENGER_SYSTEM_PROMPT = (
     "If concrete flaws remain, set severity realistically between 3 and 5 and demand specific fixes.\n"
     "- Reserve severity 1 and verdict APPROVE strictly for solutions that thoroughly satisfy the "
     "Pinned Goal and Success Criteria with no material unaddressed risks.\n"
-    "Return ONLY valid JSON matching this exact schema:\n"
-    "{\n"
-    '  "critique": "Natural-language Red Team critique naming specific flaws and concrete fixes.",\n'
-    '  "severity": 3,\n'
-    '  "verdict": "REVISE"\n'
-    "}\n"
-    "Valid verdict values: REJECT | REVISE | APPROVE. Valid severity values: integer 1 to 5."
+    "Return your evaluation using these exact Markdown section headers (no JSON wrapper or surrounding code fence):\n\n"
+    "## Verdict\n"
+    "REVISE\n\n"
+    "## Severity\n"
+    "3\n\n"
+    "## Critique\n"
+    "Natural-language Red Team critique naming specific flaws and concrete fixes.\n\n"
+    "Valid Verdict values: REJECT | REVISE | APPROVE. Valid Severity values: integer 1 to 5."
 )
 
 
@@ -256,7 +257,7 @@ def build_challenger_messages(
     task = (
         f"Iteration {iteration}/{config.max_iterations}. Critically evaluate the team's current "
         "proposal and discussion above against the Pinned Goal and Success Criteria. "
-        "Return ONLY the required JSON object (`critique`, `severity`, `verdict`)."
+        "Return your evaluation using the required Markdown headers (`## Verdict`, `## Severity`, `## Critique`)."
     )
     return [
         {"role": "system", "content": CHALLENGER_SYSTEM_PROMPT},
@@ -287,19 +288,19 @@ def build_leader_synthesis_messages(
         f"The Challenger returned **verdict={challenger_verdict}** and **severity={challenger_severity}/5**.\n"
         "You MUST incorporate all substantive Challenger findings into `open_issues` (unless clearly resolved "
         "with concrete evidence in the discussion).\n"
-        f"Consolidate each list (`open_issues`, `resolved_decisions`, `key_assumptions`) to at most "
+        f"Consolidate each list (`Open Issues`, `Resolved Decisions`, `Key Assumptions`) to at most "
         f"{MAX_BLACKBOARD_ITEMS} concise items.\n"
-        "Return ONLY valid JSON matching this exact schema:\n"
-        "{\n"
-        '  "summary": "Concise 2–4 sentence synthesis of what changed this iteration.",\n'
-        '  "blackboard": {\n'
-        f'    "iteration": {iteration},\n'
-        '    "current_solution": "Updated, self-contained best solution draft in Markdown.",\n'
-        '    "open_issues": ["Unresolved risks or Challenger objections"],\n'
-        '    "resolved_decisions": ["Agreed decisions with brief rationale"],\n'
-        '    "key_assumptions": ["Explicit assumptions underlying the solution"]\n'
-        "  }\n"
-        "}"
+        "Return ONLY valid Markdown using these exact top-level section headers (no surrounding code fence or JSON):\n\n"
+        "## Summary\n"
+        "Concise 2–4 sentence synthesis of what changed this iteration.\n\n"
+        "## Current Solution\n"
+        "Updated, self-contained best solution draft in Markdown.\n\n"
+        "## Open Issues\n"
+        "- Unresolved risk or Challenger objection (or `- (none)` if all are resolved)\n\n"
+        "## Resolved Decisions\n"
+        "- Agreed decision with brief rationale\n\n"
+        "## Key Assumptions\n"
+        "- Explicit assumption underlying the solution"
     )
     return [
         {"role": "system", "content": LEADER_SYSTEM_PROMPT},
