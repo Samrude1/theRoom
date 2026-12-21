@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from config import MAX_BLACKBOARD_ITEMS, MAX_CONTEXT_CHARS_PER_TURN
 from schemas import BlackboardState, RunConfig
 
 # ---------------------------------------------------------------------------
@@ -107,10 +108,19 @@ def format_blackboard(board: BlackboardState) -> str:
     )
 
 
+def _truncate_turn_content(text: str, max_chars: int = MAX_CONTEXT_CHARS_PER_TURN) -> str:
+    """Truncate overly long turn text with an explicit marker to bound prompt growth."""
+    cleaned = text.strip()
+    if max_chars <= 0 or len(cleaned) <= max_chars:
+        return cleaned
+    return f"{cleaned[:max_chars].rstrip()}\n... [truncated]"
+
+
 def format_sliding_window(
     current_turns: Sequence[tuple[str, str, str]],
     previous_summary: str = "",
     human_messages: Sequence[str] = (),
+    max_chars_per_turn: int = MAX_CONTEXT_CHARS_PER_TURN,
 ) -> str:
     """Format the sliding window: optional previous summary + HITL notes + current iteration turns."""
     parts: list[str] = []
@@ -122,7 +132,7 @@ def format_sliding_window(
             parts.append(f"## HUMAN-IN-THE-LOOP GUIDANCE (PRIORITY)\n{hitl_lines}")
     if current_turns:
         transcript = "\n\n".join(
-            f"**{name} ({role}):**\n{text.strip()}"
+            f"**{name} ({role}):**\n{_truncate_turn_content(text, max_chars=max_chars_per_turn)}"
             for name, role, text in current_turns
         )
         parts.append(f"## CURRENT ITERATION DISCUSSION\n{transcript}")
@@ -277,6 +287,8 @@ def build_leader_synthesis_messages(
         f"The Challenger returned **verdict={challenger_verdict}** and **severity={challenger_severity}/5**.\n"
         "You MUST incorporate all substantive Challenger findings into `open_issues` (unless clearly resolved "
         "with concrete evidence in the discussion).\n"
+        f"Consolidate each list (`open_issues`, `resolved_decisions`, `key_assumptions`) to at most "
+        f"{MAX_BLACKBOARD_ITEMS} concise items.\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         '  "summary": "Concise 2–4 sentence synthesis of what changed this iteration.",\n'

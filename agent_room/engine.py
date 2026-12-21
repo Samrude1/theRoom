@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import threading
 from typing import Any, AsyncGenerator
 
 from openai import AsyncOpenAI
@@ -44,16 +45,31 @@ __all__ = [
 ]
 
 
+_ERROR_TURN_INDEX = 999
+
+
 class RunControl:
     """Thread-safe runtime control handle for Stop and Human-in-the-Loop injection."""
 
     def __init__(self) -> None:
-        self.stop_requested: bool = False
+        self._stop_event = threading.Event()
         self._human_queue: queue.Queue[str] = queue.Queue()
+
+    @property
+    def stop_requested(self) -> bool:
+        """Return True if a graceful stop has been requested."""
+        return self._stop_event.is_set()
+
+    @stop_requested.setter
+    def stop_requested(self, value: bool) -> None:
+        if value:
+            self._stop_event.set()
+        else:
+            self._stop_event.clear()
 
     def request_stop(self) -> None:
         """Signal the engine to stop gracefully at the next checkpoint."""
-        self.stop_requested = True
+        self._stop_event.set()
 
     def push_human_message(self, message: str) -> None:
         """Queue a Human-in-the-Loop message for injection into the active run."""
@@ -81,6 +97,7 @@ class _SummaryTracker:
             status="running",
             max_iterations=config.max_iterations,
         )
+        self._max_budget_usd = config.max_budget_usd
         self._llm_turn_count = 0
         self._latency_sum = 0.0
         self._tps_sum = 0.0
@@ -110,7 +127,11 @@ class _SummaryTracker:
 
         if self.summary.completed_iterations > 0:
             avg_cost = self.summary.total_cost_usd / self.summary.completed_iterations
-            self.summary.estimated_final_cost_usd = avg_cost * self.summary.max_iterations
+            raw_est = avg_cost * self.summary.max_iterations
+            if self._max_budget_usd > 0:
+                self.summary.estimated_final_cost_usd = min(raw_est, self._max_budget_usd)
+            else:
+                self.summary.estimated_final_cost_usd = raw_est
         else:
             self.summary.estimated_final_cost_usd = self.summary.total_cost_usd
 
@@ -881,7 +902,8 @@ async def run_room(
             if (
                 config.early_stopping
                 and evaluation.verdict == "APPROVE"
-                and evaluation.severity <= 1
+                and evaluation.severity <= config.early_stop_max_severity
+                and not board.open_issues
             ):
                 final_status = "completed"
                 yield RoomEvent(
@@ -889,7 +911,8 @@ async def run_room(
                     summary=tracker.snapshot(),
                     message=(
                         f"Early stopping triggered at Iteration {iteration} "
-                        "(APPROVE, severity 1)."
+                        f"(APPROVE, severity {evaluation.severity} <= {config.early_stop_max_severity}, "
+                        "no open issues)."
                     ),
                 )
                 break
@@ -901,7 +924,7 @@ async def run_room(
             config,
             tracker,
             iteration=tracker.summary.current_iteration,
-            turn_index=999,
+            turn_index=_ERROR_TURN_INDEX,
             agent_name="System",
             model_id="local",
             message=f"Unexpected engine error: {type(exc).__name__}: {exc}",

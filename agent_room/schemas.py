@@ -77,6 +77,7 @@ class RunConfig(BaseModel):
     max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
     max_output_tokens: int | None = Field(default=None, ge=1)
     early_stopping: bool = False
+    early_stop_max_severity: int = Field(default=2, ge=1, le=5)
     leader_model: str = DEFAULT_LEADER_MODEL
     worker_models: list[str] = Field(
         default_factory=lambda: [DEFAULT_WORKER_1_MODEL, DEFAULT_WORKER_2_MODEL]

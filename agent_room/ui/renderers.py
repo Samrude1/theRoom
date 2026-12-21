@@ -548,7 +548,7 @@ def render_kpi_cards(summary: RunSummary | None) -> str:
         f'<span class="ar-kpi-pill ar-kpi-pill-{html.escape(summary.status)}">'
         f"{html.escape(status_label)}</span>"
         if is_finished
-        else f"Est. final: ${summary.estimated_final_cost_usd:.4f} · {html.escape(status_label)}"
+        else f"Est. max: ${summary.estimated_final_cost_usd:.4f} · {html.escape(status_label)}"
     )
     latency_display = format_duration_ms(summary.avg_latency_ms)
 
