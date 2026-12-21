@@ -33,6 +33,12 @@ from config import (
     MIN_WORKERS_LIMIT,
 )
 from engine import RunControl, run_room
+from model_catalog import (
+    OpenRouterModel,
+    fetch_openrouter_models,
+    filter_models,
+    format_model_choices,
+)
 from schemas import BlackboardState, RunConfig, RunSummary, TurnRecord
 from telemetry import TelemetryStore
 from ui import (
@@ -98,6 +104,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         session_id_state = gr.State(value=lambda: uuid4().hex)
         turns_state = gr.State(value=[])
         blackboards_state = gr.State(value={})
+        catalog_state = gr.State(value=[])
 
         gr.HTML(
             """
@@ -154,7 +161,23 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                                 value=DEFAULT_DISCUSSION_ROUNDS,
                             )
 
-                        gr.Markdown("#### Model Selection (choose preset or type any OpenRouter ID)")
+                        gr.Markdown("#### Model Selection (choose preset, sync live catalog, or paste any ID)")
+                        with gr.Row():
+                            model_filter = gr.Radio(
+                                label="Catalog Filter",
+                                choices=[
+                                    ("All", "all"),
+                                    ("Cheap (≤$0.50/M)", "cheap"),
+                                    ("Reasoning", "reasoning"),
+                                    ("Free", "free"),
+                                ],
+                                value="all",
+                                scale=3,
+                            )
+                            sync_models_btn = gr.Button("Sync OpenRouter Models", size="sm", scale=1)
+                        catalog_status = gr.Markdown(
+                            "_Using 4 preset models — click **Sync OpenRouter Models** to load the full catalog._"
+                        )
                         leader_model = gr.Dropdown(
                             label="Leader Model",
                             choices=DEFAULT_MODELS,
@@ -403,6 +426,99 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             choices = format_run_choices(store)
             return gr.update(choices=choices), gr.update(choices=choices)
 
+        def _dropdown_update_preserving_value(
+            choices: list[tuple[str, str]],
+            current_value: str | None,
+        ) -> Any:
+            available = {val for _label, val in choices}
+            if current_value and current_value not in available:
+                return gr.update(
+                    choices=[(f"{current_value} (selected)", current_value), *choices],
+                    value=current_value,
+                )
+            return gr.update(choices=choices, value=current_value)
+
+        def _apply_catalog_filter(
+            models: list[OpenRouterModel],
+            filter_mode: str,
+            cur_leader: str,
+            cur_w1: str,
+            cur_w2: str,
+            cur_chal: str,
+            status_prefix: str = "",
+        ) -> tuple[Any, ...]:
+            filtered = filter_models(models, mode=filter_mode)
+            choices = format_model_choices(filtered)
+            label_map = {
+                "all": "All",
+                "cheap": "Cheap (≤$0.50/M)",
+                "reasoning": "Reasoning",
+                "free": "Free",
+            }
+            mode_label = label_map.get(filter_mode, filter_mode)
+            status_msg = (
+                f"{status_prefix}Showing **{len(filtered)}** of **{len(models)}** models "
+                f"(filter: _{mode_label}_). Presets pinned at top."
+            )
+            return (
+                _dropdown_update_preserving_value(choices, cur_leader),
+                _dropdown_update_preserving_value(choices, cur_w1),
+                _dropdown_update_preserving_value(choices, cur_w2),
+                _dropdown_update_preserving_value(choices, cur_chal),
+                [m.to_dict() for m in models],
+                status_msg,
+            )
+
+        async def handle_sync_models(
+            filter_mode: str,
+            cur_leader: str,
+            cur_w1: str,
+            cur_w2: str,
+            cur_chal: str,
+        ) -> tuple[Any, ...]:
+            try:
+                models = await fetch_openrouter_models()
+            except Exception as exc:
+                return (
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    f"_Failed to sync OpenRouter models: {type(exc).__name__}: {exc}_",
+                )
+            if not models:
+                return (
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    [],
+                    "_OpenRouter returned an empty model list._",
+                )
+            return _apply_catalog_filter(
+                models,
+                filter_mode,
+                cur_leader,
+                cur_w1,
+                cur_w2,
+                cur_chal,
+                status_prefix="Synced live catalog — ",
+            )
+
+        async def handle_filter_models(
+            filter_mode: str,
+            raw_catalog: list[dict[str, Any]] | None,
+            cur_leader: str,
+            cur_w1: str,
+            cur_w2: str,
+            cur_chal: str,
+        ) -> tuple[Any, ...]:
+            if not raw_catalog:
+                return await handle_sync_models(filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
+            models = [OpenRouterModel.from_dict(item) for item in raw_catalog]
+            return _apply_catalog_filter(models, filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
+
         def handle_export(run_id: str | None, fmt: str, include_text: bool = False) -> tuple[str | None, str]:
             if not run_id:
                 return None, "_Select a run to export._"
@@ -416,6 +532,37 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             except Exception as exc:
                 return None, f"Export failed: {exc}"
 
+        sync_models_btn.click(
+            fn=handle_sync_models,
+            inputs=[model_filter, leader_model, worker_1_model, worker_2_model, challenger_model],
+            outputs=[
+                leader_model,
+                worker_1_model,
+                worker_2_model,
+                challenger_model,
+                catalog_state,
+                catalog_status,
+            ],
+        )
+        model_filter.change(
+            fn=handle_filter_models,
+            inputs=[
+                model_filter,
+                catalog_state,
+                leader_model,
+                worker_1_model,
+                worker_2_model,
+                challenger_model,
+            ],
+            outputs=[
+                leader_model,
+                worker_1_model,
+                worker_2_model,
+                challenger_model,
+                catalog_state,
+                catalog_status,
+            ],
+        )
         start_btn.click(
             fn=handle_start,
             inputs=[

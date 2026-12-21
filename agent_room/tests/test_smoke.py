@@ -339,3 +339,80 @@ def test_export_security_hardening(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert rows[0]["raw_output"] == "'=SUM(A1:A2)"
     assert rows[0]["reasoning_content"] == "'+cmd|'/C calc'!A0"
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_parse_filter_and_fetch() -> None:
+    import httpx
+    from model_catalog import (
+        fetch_openrouter_models,
+        filter_models,
+        format_model_choices,
+        parse_openrouter_models,
+    )
+
+    payload = {
+        "data": [
+            {
+                "id": "expensive/frontier-pro",
+                "name": "Frontier Pro",
+                "context_length": 200000,
+                "pricing": {"prompt": "0.000003", "completion": "0.000015"},
+                "supported_parameters": ["temperature"],
+            },
+            {
+                "id": "deepseek/deepseek-r1:free",
+                "name": "DeepSeek R1 Free",
+                "context_length": 128000,
+                "pricing": {"prompt": "0", "completion": "0"},
+                "supported_parameters": ["reasoning"],
+            },
+            {
+                "id": "google/gemini-2.5-flash",
+                "name": "Gemini 2.5 Flash",
+                "context_length": 1000000,
+                "pricing": {"prompt": "0.00000015", "completion": "0.0000006"},
+                "supported_parameters": ["reasoning", "temperature"],
+            },
+            {
+                "id": "bad/negative-price",
+                "name": "Auto Router",
+                "context_length": 0,
+                "pricing": {"prompt": "-1", "completion": "-1"},
+            },
+        ]
+    }
+
+    models = parse_openrouter_models(payload)
+    assert len(models) == 4
+
+    free_models = filter_models(models, "free")
+    assert {m.id for m in free_models} == {"deepseek/deepseek-r1:free", "bad/negative-price"}
+
+    cheap_models = filter_models(models, "cheap")
+    assert "expensive/frontier-pro" not in {m.id for m in cheap_models}
+    assert "google/gemini-2.5-flash" in {m.id for m in cheap_models}
+
+    reasoning_models = filter_models(models, "reasoning")
+    assert {m.id for m in reasoning_models} == {
+        "google/gemini-2.5-flash",
+        "deepseek/deepseek-r1:free",
+    }
+
+    # Preset model should be pinned first
+    all_sorted = filter_models(models, "all")
+    assert all_sorted[0].id == "google/gemini-2.5-flash"
+
+    choices = format_model_choices(all_sorted)
+    assert choices[0][1] == "google/gemini-2.5-flash"
+    assert "$0.15/$0.60 / 1M (1M ctx)" in choices[0][0]
+    assert any("FREE (128k ctx)" in label for label, _mid in choices)
+
+    # Verify fetch_openrouter_models with mocked httpx transport
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/models")
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        fetched = await fetch_openrouter_models(client=mock_client)
+    assert len(fetched) == 4
