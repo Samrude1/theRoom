@@ -12,16 +12,24 @@ from model_catalog import (
     filter_models,
     format_model_choices,
 )
-from schemas import TurnRecord
+from schemas import BlackboardState, RunSummary, TurnRecord
 from telemetry import TelemetryStore
 from ui.charts import (
+    build_agent_cost_chart,
+    build_agent_latency_chart,
+    build_agent_summary_table,
     build_comparison_extras,
     build_comparison_outputs,
+    build_issue_tracker_table,
+    build_iteration_summary_table,
+    build_pulse_or_peer_chart,
+    build_tokens_chart,
     format_run_choices,
 )
 from ui.renderers import (
     render_blackboard_diff,
     render_blackboard_markdown,
+    render_kpi_cards,
     render_turn_feed,
 )
 
@@ -222,9 +230,86 @@ def handle_filter_turns(role_filter: str, raw_turns: list[dict[str, Any]] | None
 def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
     """Create store-backed Gradio handlers bound to the given TelemetryStore."""
 
-    def handle_refresh_runs() -> tuple[Any, Any, Any]:
+    def handle_load_telemetry_run(run_id: str | None) -> tuple[Any, ...]:
+        if not run_id:
+            return (
+                render_kpi_cards(None),
+                build_tokens_chart([]),
+                build_pulse_or_peer_chart([]),
+                build_agent_cost_chart([]),
+                build_agent_latency_chart([]),
+                build_agent_summary_table([]),
+                build_iteration_summary_table([]),
+                build_issue_tracker_table([]),
+            )
+        details = store.get_run_details(run_id)
+        if not details:
+            return (
+                render_kpi_cards(None),
+                build_tokens_chart([]),
+                build_pulse_or_peer_chart([]),
+                build_agent_cost_chart([]),
+                build_agent_latency_chart([]),
+                build_agent_summary_table([]),
+                build_iteration_summary_table([]),
+                build_issue_tracker_table([]),
+            )
+        run_row = details["run"]
+        parsed_turns = [TurnRecord.model_validate(t) for t in details["turns"]]
+        boards = [
+            BlackboardState.model_validate(b["state"])
+            for b in details["blackboards"]
+            if b.get("state")
+        ]
+        llm_turns = [
+            t
+            for t in parsed_turns
+            if t.role in {"leader", "worker", "challenger", "peer", "summarizer"}
+        ]
+        speeds = [t.tokens_per_sec for t in llm_turns if t.tokens_per_sec > 0]
+        chal_turns = [t for t in parsed_turns if t.challenger_severity is not None]
+        summary = RunSummary(
+            run_id=str(run_row.get("run_id", run_id)),
+            status=str(run_row.get("status", "completed")),  # type: ignore[arg-type]
+            current_iteration=int(run_row.get("completed_iterations") or 0),
+            max_iterations=int(run_row.get("max_iterations") or 0),
+            completed_iterations=int(run_row.get("completed_iterations") or 0),
+            total_cost_usd=float(run_row.get("total_cost_usd") or 0.0),
+            prompt_tokens=sum(t.prompt_tokens for t in llm_turns),
+            completion_tokens=sum(t.completion_tokens for t in llm_turns),
+            reasoning_tokens=sum(t.reasoning_tokens for t in llm_turns),
+            cached_tokens=sum(t.cached_tokens for t in llm_turns),
+            total_tokens=int(run_row.get("total_tokens") or 0),
+            avg_latency_ms=(
+                sum(t.latency_ms for t in llm_turns) / len(llm_turns) if llm_turns else 0.0
+            ),
+            avg_tokens_per_sec=sum(speeds) / len(speeds) if speeds else 0.0,
+            latest_severity=chal_turns[-1].challenger_severity if chal_turns else None,
+            latest_verdict=(
+                chal_turns[-1].challenger_verdict
+                if chal_turns
+                else run_row.get("final_verdict")
+            ),
+        )
+        return (
+            render_kpi_cards(summary),
+            build_tokens_chart(parsed_turns),
+            build_pulse_or_peer_chart(parsed_turns),
+            build_agent_cost_chart(parsed_turns),
+            build_agent_latency_chart(parsed_turns),
+            build_agent_summary_table(parsed_turns),
+            build_iteration_summary_table(parsed_turns),
+            build_issue_tracker_table(boards),
+        )
+
+    def handle_refresh_runs() -> tuple[Any, Any, Any, Any]:
         choices = format_run_choices(store)
-        return gr.update(choices=choices), gr.update(choices=choices), gr.update(choices=choices)
+        return (
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+        )
 
     def handle_export(
         run_id: str | None,
@@ -386,6 +471,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         return f"Saved tags & notes for `{run_id}`.", winner_html, df, fig, radar_fig, c1, c2, c3
 
     return {
+        "handle_load_telemetry_run": handle_load_telemetry_run,
         "handle_refresh_runs": handle_refresh_runs,
         "handle_export": handle_export,
         "handle_compare_change": handle_compare_change,

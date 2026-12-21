@@ -24,6 +24,7 @@ from ui.charts import (
     build_agent_latency_chart,
     build_agent_summary_table,
     build_iteration_summary_table,
+    build_pulse_or_peer_chart,
     build_tokens_chart,
 )
 
@@ -138,6 +139,7 @@ async def test_peer_room_blind_opening_shuffled_orders_summary_and_attribution(
     # Verify telemetry charts & tables populate for peer & summarizer roles.
     turn_objs = [ev.turn for ev in events if ev.turn is not None]
     assert len(build_tokens_chart(turn_objs).data) > 0
+    assert len(build_pulse_or_peer_chart(turn_objs).data) == 3
     assert len(build_agent_cost_chart(turn_objs).data) > 0
     assert len(build_agent_latency_chart(turn_objs).data) > 0
     assert not build_agent_summary_table(turn_objs).empty

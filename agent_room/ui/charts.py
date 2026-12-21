@@ -181,6 +181,70 @@ def build_challenger_pulse_chart(turns: list[TurnRecord]) -> go.Figure:
     return fig
 
 
+def build_peer_verbosity_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Line+marker chart tracking output tokens per round for each Peer agent."""
+    peer_turns = [t for t in turns if t.role == "peer" and t.phase != "attribution_check"]
+    if not peer_turns:
+        return empty_figure("Peer Output Tokens per Round")
+
+    fig = go.Figure()
+    by_agent: dict[str, list[TurnRecord]] = {}
+    for t in peer_turns:
+        by_agent.setdefault(t.agent_name, []).append(t)
+
+    for idx, (agent_name, agent_turns) in enumerate(sorted(by_agent.items())):
+        ordered = sorted(agent_turns, key=lambda t: (t.iteration, t.turn_index))
+        color = COMPARE_COLORS[idx % len(COMPARE_COLORS)]
+        fig.add_trace(
+            go.Scatter(
+                x=[t.iteration for t in ordered],
+                y=[t.completion_tokens for t in ordered],
+                mode="lines+markers",
+                name=agent_name,
+                line={"color": color, "width": 2.5},
+                marker={"size": 9},
+                customdata=[
+                    [
+                        t.model_id,
+                        t.phase or "",
+                        t.reasoning_tokens,
+                        t.cost_usd,
+                        t.latency_ms / 1000.0,
+                    ]
+                    for t in ordered
+                ],
+                hovertemplate=(
+                    "<b>%{fullData.name}</b> (Round %{x})<br>"
+                    "Model: %{customdata[0]}<br>"
+                    "Phase: %{customdata[1]}<br>"
+                    "Output: %{y:,} tokens<br>"
+                    "Reasoning: %{customdata[2]:,} tokens<br>"
+                    "Cost: $%{customdata[3]:.5f}<br>"
+                    "Latency: %{customdata[4]:.2f} s<extra></extra>"
+                ),
+            )
+        )
+
+    fig.update_layout(
+        title="Peer Activity: Output Tokens per Round",
+        xaxis_title="Round",
+        yaxis_title="Output Tokens",
+        xaxis={"dtick": 1, "gridcolor": "#1f2937"},
+        yaxis={"gridcolor": "#1f2937"},
+        **PLOTLY_LAYOUT_BASE,
+    )
+    return fig
+
+
+def build_pulse_or_peer_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Show Challenger Pulse for Team runs, or Peer Output Tokens chart for Peer runs."""
+    if any(t.challenger_severity is not None for t in turns):
+        return build_challenger_pulse_chart(turns)
+    if any(t.role == "peer" for t in turns):
+        return build_peer_verbosity_chart(turns)
+    return empty_figure("Challenger Pulse / Peer Activity")
+
+
 def _group_agent_metrics(turns: list[TurnRecord]) -> pd.DataFrame:
     llm_turns = [t for t in turns if t.role in _LLM_ROLES]
     if not llm_turns:

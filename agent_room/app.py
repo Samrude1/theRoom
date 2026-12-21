@@ -42,10 +42,10 @@ from ui import (
     build_agent_cost_chart,
     build_agent_latency_chart,
     build_agent_summary_table,
-    build_challenger_pulse_chart,
     build_comparison_outputs,
     build_issue_tracker_table,
     build_iteration_summary_table,
+    build_pulse_or_peer_chart,
     build_tokens_chart,
     format_run_choices,
     render_blackboard_diff,
@@ -161,7 +161,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
 
         with gr.Tabs():
             t1 = build_live_room_tab(store)
-            t2 = build_telemetry_tab()
+            t2 = build_telemetry_tab(initial_choices)
             t3 = build_compare_tab(initial_choices)
 
         preset_dropdown = t1["preset_dropdown"]
@@ -219,6 +219,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         blackboard_view = t1["blackboard_view"]
         blackboard_diff = t1["blackboard_diff"]
 
+        telemetry_run_selector = t2["telemetry_run_selector"]
+        load_telemetry_btn = t2["load_telemetry_btn"]
         kpi_html = t2["kpi_html"]
         tokens_plot = t2["tokens_plot"]
         pulse_plot = t2["pulse_plot"]
@@ -287,7 +289,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     gr.update(minimum=0, maximum=1, value=0),
                     render_kpi_cards(None),
                     build_tokens_chart([]),
-                    build_challenger_pulse_chart([]),
+                    build_pulse_or_peer_chart([]),
                     build_agent_cost_chart([]),
                     build_agent_latency_chart([]),
                     build_agent_summary_table([]),
@@ -331,7 +333,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     gr.update(minimum=0, maximum=1, value=0),
                     render_kpi_cards(None),
                     build_tokens_chart([]),
-                    build_challenger_pulse_chart([]),
+                    build_pulse_or_peer_chart([]),
                     build_agent_cost_chart([]),
                     build_agent_latency_chart([]),
                     build_agent_summary_table([]),
@@ -386,7 +388,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 gr.update(minimum=0, maximum=1, value=0),
                 render_kpi_cards(None),
                 build_tokens_chart([]),
-                build_challenger_pulse_chart([]),
+                build_pulse_or_peer_chart([]),
                 build_agent_cost_chart([]),
                 build_agent_latency_chart([]),
                 build_agent_summary_table([]),
@@ -524,7 +526,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                             gr.update(minimum=0, maximum=max(1, max_iter_seen), value=max_iter_seen),
                             render_kpi_cards(last_summary),
                             build_tokens_chart(turns),
-                            build_challenger_pulse_chart(turns),
+                            build_pulse_or_peer_chart(turns),
                             build_agent_cost_chart(turns),
                             build_agent_latency_chart(turns),
                             build_agent_summary_table(turns),
@@ -561,6 +563,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             return "", f"_Queued for next checkpoint: {cleaned}_"
 
         handlers = build_store_handlers(store)
+        handle_load_telemetry_run = handlers["handle_load_telemetry_run"]
         handle_refresh_runs = handlers["handle_refresh_runs"]
         handle_export = handlers["handle_export"]
         handle_compare_change = handlers["handle_compare_change"]
@@ -663,7 +666,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     gr.update(minimum=0, maximum=1, value=0),
                     render_kpi_cards(None),
                     build_tokens_chart([]),
-                    build_challenger_pulse_chart([]),
+                    build_pulse_or_peer_chart([]),
                     build_agent_cost_chart([]),
                     build_agent_latency_chart([]),
                     build_agent_summary_table([]),
@@ -766,7 +769,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                         gr.update(minimum=0, maximum=1, value=0),
                         render_kpi_cards(event.summary),
                         build_tokens_chart(turns),
-                        build_challenger_pulse_chart(turns),
+                        build_pulse_or_peer_chart(turns),
                         build_agent_cost_chart(turns),
                         build_agent_latency_chart(turns),
                         build_agent_summary_table(turns),
@@ -901,10 +904,35 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             inputs=[timeline_slider, blackboards_state],
             outputs=[blackboard_view, blackboard_diff],
         )
+        _telemetry_outputs = [
+            kpi_html,
+            tokens_plot,
+            pulse_plot,
+            agent_cost_plot,
+            agent_latency_plot,
+            agent_summary_table,
+            iteration_summary_table,
+            issue_tracker_table,
+        ]
+        load_telemetry_btn.click(
+            fn=handle_load_telemetry_run,
+            inputs=[telemetry_run_selector],
+            outputs=_telemetry_outputs,
+        )
+        telemetry_run_selector.change(
+            fn=handle_load_telemetry_run,
+            inputs=[telemetry_run_selector],
+            outputs=_telemetry_outputs,
+        )
         refresh_runs_btn.click(
             fn=handle_refresh_runs,
             inputs=[],
-            outputs=[compare_selector, export_run_selector, replay_run_selector],
+            outputs=[
+                compare_selector,
+                export_run_selector,
+                replay_run_selector,
+                telemetry_run_selector,
+            ],
         )
         select_latest_btn.click(
             fn=handle_select_latest_two,

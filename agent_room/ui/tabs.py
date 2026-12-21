@@ -364,9 +364,16 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
     }
 
 
-def build_telemetry_tab() -> dict[str, Any]:
+def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) -> dict[str, Any]:
     """Build Tab 2: Live Telemetry & Analytics."""
     with gr.Tab("Live Telemetry & Analytics"):
+        with gr.Row():
+            telemetry_run_selector = gr.Dropdown(
+                label="Load Saved Run (leave empty for live run)",
+                choices=initial_choices or [],
+                scale=4,
+            )
+            load_telemetry_btn = gr.Button("Load Run Analytics", scale=1)
         kpi_html = gr.HTML(value=render_kpi_cards(None))
         with gr.Row():
             tokens_plot = gr.Plot(value=build_tokens_chart([]), show_label=False)
@@ -391,6 +398,8 @@ def build_telemetry_tab() -> dict[str, Any]:
         )
 
     return {
+        "telemetry_run_selector": telemetry_run_selector,
+        "load_telemetry_btn": load_telemetry_btn,
         "kpi_html": kpi_html,
         "tokens_plot": tokens_plot,
         "pulse_plot": pulse_plot,
