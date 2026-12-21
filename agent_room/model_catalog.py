@@ -31,12 +31,16 @@ class OpenRouterModel:
     completion_per_m: float = 0.0
     is_free: bool = False
     is_reasoning: bool = False
+    input_modalities: tuple[str, ...] = ("text",)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["input_modalities"] = list(self.input_modalities)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OpenRouterModel:
+        raw_mods = data.get("input_modalities") or ("text",)
         return cls(
             id=str(data["id"]),
             name=str(data.get("name", data["id"])),
@@ -45,6 +49,7 @@ class OpenRouterModel:
             completion_per_m=float(data.get("completion_per_m", 0.0) or 0.0),
             is_free=bool(data.get("is_free", False)),
             is_reasoning=bool(data.get("is_reasoning", False)),
+            input_modalities=tuple(str(x).lower() for x in raw_mods),
         )
 
 
@@ -69,8 +74,28 @@ def _detect_reasoning(model_id: str, supported_params: Any) -> bool:
     return any(tok in parts for tok in _REASONING_TOKENS)
 
 
+_NON_CHAT_SUFFIXES = (":batch",)
+
+
+def _is_chat_compatible(model_id: str, item: dict[str, Any]) -> bool:
+    """Exclude batch-only and non-text models that cannot run on /chat/completions."""
+    lowered = model_id.lower()
+    if lowered.endswith(_NON_CHAT_SUFFIXES):
+        return False
+
+    arch = item.get("architecture")
+    if isinstance(arch, dict):
+        out_mods = arch.get("output_modalities")
+        if isinstance(out_mods, list) and out_mods and "text" not in [str(m).lower() for m in out_mods]:
+            return False
+        in_mods = arch.get("input_modalities")
+        if isinstance(in_mods, list) and in_mods and "text" not in [str(m).lower() for m in in_mods]:
+            return False
+    return True
+
+
 def parse_openrouter_models(payload: dict[str, Any]) -> list[OpenRouterModel]:
-    """Parse OpenRouter /models JSON payload into normalized OpenRouterModel records."""
+    """Parse OpenRouter /models JSON payload into chat-compatible OpenRouterModel records."""
     raw_items = payload.get("data", [])
     if not isinstance(raw_items, list):
         return []
@@ -81,7 +106,7 @@ def parse_openrouter_models(payload: dict[str, Any]) -> list[OpenRouterModel]:
         if not isinstance(item, dict):
             continue
         model_id = str(item.get("id", "")).strip()
-        if not model_id or model_id in seen:
+        if not model_id or model_id in seen or not _is_chat_compatible(model_id, item):
             continue
         seen.add(model_id)
 
@@ -90,6 +115,13 @@ def parse_openrouter_models(payload: dict[str, Any]) -> list[OpenRouterModel]:
         completion_per_m = _safe_price_per_m(pricing.get("completion"))
         is_free = model_id.endswith(":free") or (prompt_per_m == 0.0 and completion_per_m == 0.0)
         is_reasoning = _detect_reasoning(model_id, item.get("supported_parameters"))
+        arch = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
+        raw_in_mods = arch.get("input_modalities")
+        in_mods = (
+            tuple(str(m).lower() for m in raw_in_mods)
+            if isinstance(raw_in_mods, list) and raw_in_mods
+            else ("text",)
+        )
 
         parsed.append(
             OpenRouterModel(
@@ -100,6 +132,7 @@ def parse_openrouter_models(payload: dict[str, Any]) -> list[OpenRouterModel]:
                 completion_per_m=completion_per_m,
                 is_free=is_free,
                 is_reasoning=is_reasoning,
+                input_modalities=in_mods,
             )
         )
     return parsed
@@ -127,8 +160,12 @@ async def fetch_openrouter_models(
         return parse_openrouter_models(resp.json())
 
 
-def filter_models(models: list[OpenRouterModel], mode: str = "all") -> list[OpenRouterModel]:
-    """Filter models by preset category and pin DEFAULT_MODELS at the top."""
+def filter_models(
+    models: list[OpenRouterModel],
+    mode: str = "all",
+    search_query: str = "",
+) -> list[OpenRouterModel]:
+    """Filter models by preset category and optional search query, pinning DEFAULT_MODELS."""
     normalized = (mode or "all").lower().strip()
     if normalized == "free":
         filtered = [m for m in models if m.is_free]
@@ -143,6 +180,10 @@ def filter_models(models: list[OpenRouterModel], mode: str = "all") -> list[Open
         filtered = [m for m in models if m.is_reasoning]
     else:
         filtered = list(models)
+
+    query = (search_query or "").strip().lower()
+    if query:
+        filtered = [m for m in filtered if query in m.id.lower() or query in m.name.lower()]
 
     preset_rank = {mid: idx for idx, mid in enumerate(DEFAULT_MODELS)}
     return sorted(
@@ -167,7 +208,9 @@ def format_model_choices(models: list[OpenRouterModel]) -> list[tuple[str, str]]
     choices: list[tuple[str, str]] = []
     for m in models:
         ctx = _format_ctx(m.context_length)
-        tags: list[str] = []
+        tags: list[str] = ["[CHAT]"]
+        if "image" in m.input_modalities:
+            tags.append("[VISION]")
         if m.is_free:
             tags.append("[FREE]")
         elif (

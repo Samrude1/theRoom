@@ -114,6 +114,11 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                         scale=3,
                     )
                     sync_models_btn = gr.Button("Sync OpenRouter Models", size="sm", scale=1)
+                model_search = gr.Textbox(
+                    label="Search Models",
+                    placeholder="e.g., qwen, mistral, gemini, deepseek...",
+                    lines=1,
+                )
                 catalog_status = gr.Markdown(
                     "_No models loaded yet — click **Sync OpenRouter Models** to load the live catalog, or paste any model ID._"
                 )
@@ -227,6 +232,7 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
         "max_workers": max_workers,
         "discussion_rounds": discussion_rounds,
         "model_filter": model_filter,
+        "model_search": model_search,
         "sync_models_btn": sync_models_btn,
         "catalog_status": catalog_status,
         "leader_model": leader_model,

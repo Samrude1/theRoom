@@ -14,6 +14,7 @@ if str(AGENT_ROOM_DIR) not in sys.path:
 
 from config import MAX_BLACKBOARD_ITEMS
 from engine import RunControl, _SummaryTracker
+from model_catalog import filter_models, format_model_choices, parse_openrouter_models
 from prompts import build_leader_synthesis_messages, format_sliding_window
 from schemas import BlackboardState, RunConfig, TurnRecord
 from ui.renderers import render_kpi_cards
@@ -92,3 +93,43 @@ def test_sliding_window_truncates_long_turn_and_prompt_mentions_item_cap() -> No
         challenger_verdict="REVISE",
     )
     assert f"at most {MAX_BLACKBOARD_ITEMS} concise items" in msgs[1]["content"]
+
+
+def test_parse_openrouter_models_filters_batch_and_non_text_models() -> None:
+    payload = {
+        "data": [
+            {
+                "id": "mistralai/mistral-small-2603:batch",
+                "name": "Mistral Small Batch",
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            },
+            {
+                "id": "vendor/image-only-gen",
+                "name": "Image Generator",
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]},
+            },
+            {
+                "id": "mistralai/mistral-small-2603",
+                "name": "Mistral Small Chat",
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            },
+            {
+                "id": "google/gemini-2.5-flash",
+                "name": "Gemini Flash",
+                "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+            },
+        ]
+    }
+    models = parse_openrouter_models(payload)
+    assert [m.id for m in models] == [
+        "mistralai/mistral-small-2603",
+        "google/gemini-2.5-flash",
+    ]
+    searched = filter_models(models, mode="all", search_query="mistral")
+    assert [m.id for m in searched] == ["mistralai/mistral-small-2603"]
+
+    labels = dict((mid, lbl) for lbl, mid in format_model_choices(models))
+    assert "[CHAT]" in labels["mistralai/mistral-small-2603"]
+    assert "[VISION]" not in labels["mistralai/mistral-small-2603"]
+    assert "[CHAT]" in labels["google/gemini-2.5-flash"]
+    assert "[VISION]" in labels["google/gemini-2.5-flash"]

@@ -171,6 +171,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         max_workers = t1["max_workers"]
         discussion_rounds = t1["discussion_rounds"]
         model_filter = t1["model_filter"]
+        model_search = t1["model_search"]
         sync_models_btn = t1["sync_models_btn"]
         catalog_status = t1["catalog_status"]
         leader_model = t1["leader_model"]
@@ -549,7 +550,14 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
 
         sync_models_btn.click(
             fn=handle_sync_models,
-            inputs=[model_filter, leader_model, worker_1_model, worker_2_model, challenger_model],
+            inputs=[
+                model_filter,
+                leader_model,
+                worker_1_model,
+                worker_2_model,
+                challenger_model,
+                model_search,
+            ],
             outputs=[
                 leader_model,
                 worker_1_model,
@@ -559,24 +567,37 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 catalog_status,
             ],
         )
+        _filter_inputs = [
+            model_filter,
+            catalog_state,
+            leader_model,
+            worker_1_model,
+            worker_2_model,
+            challenger_model,
+            model_search,
+        ]
+        _filter_outputs = [
+            leader_model,
+            worker_1_model,
+            worker_2_model,
+            challenger_model,
+            catalog_state,
+            catalog_status,
+        ]
         model_filter.change(
             fn=handle_filter_models,
-            inputs=[
-                model_filter,
-                catalog_state,
-                leader_model,
-                worker_1_model,
-                worker_2_model,
-                challenger_model,
-            ],
-            outputs=[
-                leader_model,
-                worker_1_model,
-                worker_2_model,
-                challenger_model,
-                catalog_state,
-                catalog_status,
-            ],
+            inputs=_filter_inputs,
+            outputs=_filter_outputs,
+        )
+        model_search.submit(
+            fn=handle_filter_models,
+            inputs=_filter_inputs,
+            outputs=_filter_outputs,
+        )
+        model_search.change(
+            fn=handle_filter_models,
+            inputs=_filter_inputs,
+            outputs=_filter_outputs,
         )
         start_btn.click(
             fn=handle_start,

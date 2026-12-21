@@ -55,14 +55,16 @@ def apply_catalog_filter(
     cur_w2: str,
     cur_chal: str,
     status_prefix: str = "",
+    search_query: str = "",
 ) -> tuple[Any, ...]:
     """Filter an OpenRouter model catalog and build dropdown updates."""
-    filtered = filter_models(models, mode=filter_mode)
+    filtered = filter_models(models, mode=filter_mode, search_query=search_query)
     choices = format_model_choices(filtered)
     mode_label = _FILTER_LABELS.get(filter_mode, filter_mode)
+    query_note = f", search: `{search_query.strip()}`" if (search_query or "").strip() else ""
     status_msg = (
-        f"{status_prefix}Showing **{len(filtered)}** of **{len(models)}** models "
-        f"(filter: _{mode_label}_). Presets pinned at top."
+        f"{status_prefix}Showing **{len(filtered)}** of **{len(models)}** chat models "
+        f"(filter: _{mode_label}_{query_note}; `:batch` & non-text models hidden)."
     )
     return (
         dropdown_update_preserving_value(choices, cur_leader),
@@ -80,6 +82,7 @@ async def handle_sync_models(
     cur_w1: str,
     cur_w2: str,
     cur_chal: str,
+    search_query: str = "",
 ) -> tuple[Any, ...]:
     """Fetch the live OpenRouter model catalog and apply the active filter."""
     try:
@@ -110,6 +113,7 @@ async def handle_sync_models(
         cur_w2,
         cur_chal,
         status_prefix="Synced live catalog — ",
+        search_query=search_query,
     )
 
 
@@ -120,12 +124,17 @@ async def handle_filter_models(
     cur_w1: str,
     cur_w2: str,
     cur_chal: str,
+    search_query: str = "",
 ) -> tuple[Any, ...]:
     """Filter the cached OpenRouter model list, syncing first if empty."""
     if not raw_catalog:
-        return await handle_sync_models(filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
+        return await handle_sync_models(
+            filter_mode, cur_leader, cur_w1, cur_w2, cur_chal, search_query
+        )
     models = [OpenRouterModel.from_dict(item) for item in raw_catalog]
-    return apply_catalog_filter(models, filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
+    return apply_catalog_filter(
+        models, filter_mode, cur_leader, cur_w1, cur_w2, cur_chal, search_query=search_query
+    )
 
 
 def handle_timeline(selected_iter: int, bb_dict: dict[str, Any]) -> tuple[str, str]:
