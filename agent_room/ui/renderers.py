@@ -2,28 +2,239 @@
 
 from __future__ import annotations
 
+import difflib
 import html
+import re
 from typing import Any
+
+from markdown_it import MarkdownIt
 
 from config import ROLE_COLORS, SEVERITY_COLORS, VERDICT_COLORS
 from schemas import BlackboardState, RunSummary, TurnRecord
+
+
+_FENCE_OPEN_RE = re.compile(r"^(\s*)(`{3,}|~{3,})")
+_ATX_HEADING_RE = re.compile(r"^(\s*#{1,6})\s+(.+?)\s*#*\s*$")
+_STANDALONE_BOLD_RE = re.compile(r"^\s*\*\*\s*(.+?)\s*\*\*\s*$")
+
+
+def _build_markdown_renderer() -> MarkdownIt:
+    md = MarkdownIt(
+        "gfm-like",
+        {"html": False, "linkify": False, "breaks": True},
+    ).disable("image")
+    md.validateLink = lambda url: url.strip().lower().startswith(
+        ("http://", "https://", "mailto:")
+    )
+
+    def _render_link_open(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+        tokens[idx].attrSet("target", "_blank")
+        tokens[idx].attrSet("rel", "noopener noreferrer")
+        return self.renderToken(tokens, idx, options, env)
+
+    md.add_render_rule("link_open", _render_link_open)
+    return md
+
+
+_MD_RENDERER = _build_markdown_renderer()
+
+
+def _normalize_markdown(text: str) -> str:
+    """Clean stray bold stars on headings and standalone bold lines outside code fences."""
+    if not text:
+        return ""
+    lines = text.splitlines()
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    for line in lines:
+        if fence_char is not None:
+            out.append(line)
+            stripped = line.lstrip()
+            if stripped.startswith(fence_char * fence_len) and stripped[fence_len:].strip() == "":
+                fence_char = None
+                fence_len = 0
+            continue
+
+        fence_match = _FENCE_OPEN_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(2)
+            fence_char = marker[0]
+            fence_len = len(marker)
+            out.append(line)
+            continue
+
+        heading_match = _ATX_HEADING_RE.match(line)
+        if heading_match:
+            prefix, title = heading_match.group(1), heading_match.group(2)
+            title = re.sub(r"\*\*\s*(.+?)\s*\*\*", r"\1", title)
+            title = re.sub(r"__\s*(.+?)\s*__", r"\1", title)
+            title = title.strip()
+            if title.startswith("**"):
+                title = title[2:].lstrip()
+            if title.endswith("**"):
+                title = title[:-2].rstrip()
+            out.append(f"{prefix} {title}")
+            continue
+
+        bold_match = _STANDALONE_BOLD_RE.match(line)
+        if bold_match and "**" not in bold_match.group(1):
+            inner = bold_match.group(1).strip()
+            out.append(f"**{inner}**")
+            continue
+
+        out.append(line)
+
+    return "\n".join(out)
+
+
+def render_markdown_safe(text: str) -> str:
+    """Render Markdown to sanitized HTML with images disabled and safe links only."""
+    return _MD_RENDERER.render(_normalize_markdown(text or ""))
 
 
 def _escape_multiline(text: str) -> str:
     return html.escape(text or "")
 
 
-def render_turn_feed(turns: list[TurnRecord]) -> str:
-    """Render the live discussion feed as safe escaped HTML cards."""
-    if not turns:
+def format_duration_ms(ms: float) -> str:
+    """Format milliseconds into readable ms / s / m s strings."""
+    if ms <= 0:
+        return "0 ms"
+    if ms < 1000:
+        return f"{ms:.0f} ms"
+    seconds = ms / 1000.0
+    if seconds < 90:
+        return f"{seconds:.1f} s"
+    minutes, rest = divmod(int(round(seconds)), 60)
+    return f"{minutes}m {rest:02d}s"
+
+
+def strip_pinned_goal(text: str) -> str:
+    """Remove repeated Pinned Goal & Success Criteria sections from LLM solution text."""
+    if not text:
+        return ""
+    lines = text.splitlines()
+    out: list[str] = []
+    skipping = False
+    for line in lines:
+        if re.match(r"^\s*#{1,6}\s*Pinned Goal", line, flags=re.IGNORECASE):
+            skipping = True
+            continue
+        if skipping and re.match(r"^\s*#{1,6}\s+\S", line):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+_RUNNING_CLOCK_SVG = (
+    '<span class="ar-clock-wrap" aria-hidden="true">'
+    '<svg class="ar-clock-svg" viewBox="0 0 24 24" fill="none" '
+    'xmlns="http://www.w3.org/2000/svg">'
+    '<circle class="ar-clock-face" cx="12" cy="12" r="9" stroke="currentColor" '
+    'stroke-opacity="0.28" stroke-width="2" />'
+    '<circle class="ar-clock-ring" cx="12" cy="12" r="9" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-dasharray="16 42" />'
+    '<line class="ar-clock-hour" x1="12" y1="12" x2="12" y2="8.2" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" />'
+    '<line class="ar-clock-minute" x1="12" y1="12" x2="12" y2="6.2" '
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />'
+    '<circle cx="12" cy="12" r="1.2" fill="currentColor" />'
+    "</svg>"
+    "</span>"
+)
+
+_STATUS_LABELS: dict[str, str] = {
+    "idle": "Idle",
+    "completed": "Completed",
+    "stopped": "Stopped",
+    "budget_reached": "Budget Reached",
+    "error": "Error",
+}
+
+
+def _clean_active_label(raw_label: str | None, fallback: str = "Processing") -> str:
+    cleaned = (raw_label or "").strip().rstrip(".")
+    return cleaned or fallback
+
+
+def _animated_dots() -> str:
+    return '<span class="ar-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>'
+
+
+def render_status_banner(
+    message: str,
+    *,
+    state: str = "idle",
+    active_step: dict[str, Any] | None = None,
+) -> str:
+    """Render the run status banner with an animated clock during active execution."""
+    if state in ("running", "stopping"):
+        default_label = "Stopping" if state == "stopping" else "Processing"
+        label = _clean_active_label(
+            str(active_step.get("active_label", "")) if active_step else "",
+            fallback=default_label,
+        )
+        if active_step and state == "running":
+            agent = html.escape(str(active_step.get("active_agent", "System")))
+            phase = html.escape(str(active_step.get("active_phase", "Working")))
+            model = html.escape(str(active_step.get("active_model", "")))
+            subtitle = f"{agent} — {phase}" + (f" ({model})" if model else "")
+        else:
+            subtitle = html.escape(message or "")
         return (
-            '<div class="ar-turn-card" style="border-left-color:#64748b;">'
-            '<div class="ar-turn-body">No turns yet. Configure a problem and click '
-            "<strong>Start</strong> to launch the room.</div></div>"
+            '<div class="ar-status-banner ar-status-running" role="status" aria-live="polite">'
+            f"{_RUNNING_CLOCK_SVG}"
+            '<div class="ar-status-text">'
+            f'<div class="ar-status-title">{html.escape(label)}{_animated_dots()}</div>'
+            f'<div class="ar-status-sub">{subtitle}</div>'
+            "</div>"
+            "</div>"
         )
 
-    cards: list[str] = ['<div class="ar-feed">']
-    for turn in turns:
+    safe_state = state if state in _STATUS_LABELS else "idle"
+    badge = _STATUS_LABELS[safe_state]
+    safe_msg = html.escape(message or badge)
+    return (
+        f'<div class="ar-status-banner ar-status-{safe_state}" role="status">'
+        f'<span class="ar-status-badge">{html.escape(badge)}</span>'
+        f'<span class="ar-status-msg">{safe_msg}</span>'
+        "</div>"
+    )
+
+
+def render_turn_feed(
+    turns: list[TurnRecord],
+    active_step: dict[str, Any] | None = None,
+    role_filter: str = "all",
+) -> str:
+    """Render the live discussion feed as safe HTML cards with optional filter and active card."""
+    filtered_turns = (
+        [t for t in turns if t.role == role_filter]
+        if role_filter and role_filter != "all"
+        else turns
+    )
+    if not filtered_turns and not active_step:
+        empty_msg = (
+            f"No turns matching filter <strong>{html.escape(role_filter)}</strong>."
+            if turns and role_filter != "all"
+            else "No turns yet. Configure a problem and click <strong>Start</strong> to launch the room."
+        )
+        return (
+            '<div class="ar-turn-card" style="border-left-color:#64748b;">'
+            f'<div class="ar-turn-body">{empty_msg}</div></div>'
+        )
+
+    cards: list[str] = [
+        '<div class="ar-feed-toolbar">'
+        f'<span class="ar-feed-count">{len(filtered_turns)} turn(s)</span>'
+        '<a href="#ar-feed-bottom" class="ar-jump-btn">Jump to latest ↓</a>'
+        "</div>",
+        '<div class="ar-feed">',
+    ]
+    for turn in filtered_turns:
         color = ROLE_COLORS.get(turn.role, "#38bdf8")
         meta_bits = [
             f'<span class="ar-role-pill" style="background:{color};">{html.escape(turn.role.upper())}</span>',
@@ -57,33 +268,219 @@ def render_turn_feed(turns: list[TurnRecord]) -> str:
                 "</details>"
             )
 
+        raw_text = turn.raw_output or ""
+        if turn.role == "error":
+            body_html = (
+                '<div class="ar-error-box">'
+                '<div class="ar-error-title">Call / Engine Error</div>'
+                f'<div class="ar-turn-body">{render_markdown_safe(raw_text)}</div>'
+                "</div>"
+            )
+            card_cls = "ar-turn-card ar-error-card"
+        elif len(raw_text) > 1400:
+            words = len(raw_text.split())
+            preview = raw_text[:450].rsplit(" ", 1)[0] + "..."
+            body_html = (
+                f'<div class="ar-turn-body">{render_markdown_safe(preview)}</div>'
+                '<details class="ar-turn-expand">'
+                f"<summary>Show full response ({words:,} words)</summary>"
+                f'<div class="ar-turn-body">{render_markdown_safe(raw_text)}</div>'
+                "</details>"
+            )
+            card_cls = "ar-turn-card"
+        else:
+            body_html = f'<div class="ar-turn-body">{render_markdown_safe(raw_text)}</div>'
+            card_cls = "ar-turn-card"
+
         cards.append(
-            f'<div class="ar-turn-card" style="border-left-color:{color};">'
+            f'<div class="{card_cls}" style="border-left-color:{color};">'
             f'<div class="ar-turn-meta">{"".join(meta_bits)}</div>'
-            f'<div class="ar-turn-body">{_escape_multiline(turn.raw_output)}</div>'
+            f"{body_html}"
             f"{reasoning_html}"
             "</div>"
         )
+    if active_step:
+        active_role = str(active_step.get("active_role", "system"))
+        active_color = ROLE_COLORS.get(active_role, "#38bdf8")
+        active_agent = html.escape(str(active_step.get("active_agent", "System")))
+        active_model = html.escape(str(active_step.get("active_model", "")))
+        active_iter = int(active_step.get("iteration", 0) or 0)
+        active_phase = html.escape(str(active_step.get("active_phase", "Working")))
+        active_label = _clean_active_label(
+            str(active_step.get("active_label", "")),
+            fallback="Thinking",
+        )
+        active_meta = [
+            f'<span class="ar-role-pill" style="background:{active_color};">{html.escape(active_role.upper())}</span>',
+            f'<span class="ar-agent-name">{active_agent}</span>',
+        ]
+        if active_model:
+            active_meta.append(f'<span class="ar-chip">{active_model}</span>')
+        active_meta.append(f'<span class="ar-chip">Iter {active_iter}</span>')
+        cards.append(
+            f'<div class="ar-turn-card ar-thinking-card" style="border-left-color:{active_color};">'
+            f'<div class="ar-turn-meta">{"".join(active_meta)}</div>'
+            '<div class="ar-thinking-body">'
+            f"{_RUNNING_CLOCK_SVG}"
+            '<div class="ar-thinking-text">'
+            f'<span class="ar-thinking-label">{html.escape(active_label)}{_animated_dots()}</span>'
+            f'<span class="ar-thinking-phase">{active_phase}</span>'
+            "</div>"
+            "</div>"
+            "</div>"
+        )
+    cards.append('<div id="ar-feed-bottom"></div>')
     cards.append("</div>")
     return "\n".join(cards)
+
+
+def render_run_header(
+    summary: RunSummary | None,
+    *,
+    run_name: str = "",
+    elapsed_s: float = 0.0,
+    max_budget_usd: float = 0.0,
+) -> str:
+    """Render a compact sticky status + elapsed + budget bar above the tabs."""
+    if summary is None:
+        return (
+            '<div class="ar-sticky-bar">'
+            '<span class="ar-sticky-name">No active run</span>'
+            '<span class="ar-status-badge">Idle</span>'
+            "</div>"
+        )
+
+    status = summary.status
+    is_running = status == "running"
+    badge_html = (
+        f'<span class="ar-sticky-running">{_RUNNING_CLOCK_SVG}<span>Running</span></span>'
+        if is_running
+        else f'<span class="ar-status-badge">{html.escape(_STATUS_LABELS.get(status, status.title()))}</span>'
+    )
+    elapsed_str = format_duration_ms(elapsed_s * 1000.0) if elapsed_s > 0 else "0.0 s"
+    elapsed_attrs = (
+        f' data-running="1" data-base-sec="{elapsed_s:.3f}"'
+        if is_running
+        else ""
+    )
+    budget_pct = (
+        min(100, int(round((summary.total_cost_usd / max_budget_usd) * 100)))
+        if max_budget_usd > 0
+        else 0
+    )
+    budget_color = "#ef4444" if budget_pct >= 100 else ("#f59e0b" if budget_pct >= 80 else "#38bdf8")
+    budget_html = (
+        f'<div class="ar-budget-wrap" title="Budget used: {budget_pct}%">'
+        f'<span>${summary.total_cost_usd:.4f} / ${max_budget_usd:.2f}</span>'
+        '<div class="ar-budget-track">'
+        f'<div class="ar-budget-fill" style="width:{budget_pct}%;background:{budget_color};"></div>'
+        "</div>"
+        "</div>"
+        if max_budget_usd > 0
+        else f'<span class="ar-chip">${summary.total_cost_usd:.4f}</span>'
+    )
+    safe_name = html.escape(run_name or summary.run_id)
+    return (
+        '<div class="ar-sticky-bar">'
+        f'<span class="ar-sticky-name">{safe_name}</span>'
+        f"{badge_html}"
+        f'<span class="ar-chip">Iter {summary.current_iteration}/{summary.max_iterations}</span>'
+        f'<span class="ar-chip ar-elapsed-chip"{elapsed_attrs}>Elapsed: {html.escape(elapsed_str)}</span>'
+        f"{budget_html}"
+        "</div>"
+    )
+
+
+def render_blackboard_diff(
+    prev_board: BlackboardState | dict[str, Any] | None,
+    curr_board: BlackboardState | dict[str, Any] | None,
+) -> str:
+    """Render a compact diff between two Blackboard snapshots."""
+    if not curr_board or not prev_board:
+        return "_Select Iteration 1 or higher to view changes from the previous snapshot._"
+
+    def _get(b: BlackboardState | dict[str, Any], key: str, default: Any = "") -> Any:
+        return b.get(key, default) if isinstance(b, dict) else getattr(b, key, default)
+
+    curr_iter = _get(curr_board, "iteration", 0)
+    prev_iter = _get(prev_board, "iteration", 0)
+    prev_sol = str(_get(prev_board, "current_solution", "") or "").splitlines()
+    curr_sol = str(_get(curr_board, "current_solution", "") or "").splitlines()
+    diff_lines = list(
+        difflib.unified_diff(
+            prev_sol,
+            curr_sol,
+            fromfile=f"Iter {prev_iter}",
+            tofile=f"Iter {curr_iter}",
+            lineterm="",
+            n=1,
+        )
+    )
+    prev_issues = set(_get(prev_board, "open_issues", []) or [])
+    curr_issues = set(_get(curr_board, "open_issues", []) or [])
+    added_issues = sorted(curr_issues - prev_issues)
+    resolved_issues = sorted(prev_issues - curr_issues)
+
+    parts = [f"#### Changes: Iteration {prev_iter} → {curr_iter}"]
+    if resolved_issues:
+        parts.append("**Closed Issues:**\n" + "\n".join(f"- ~~{x}~~" for x in resolved_issues))
+    if added_issues:
+        parts.append("**New Open Issues:**\n" + "\n".join(f"- {x}" for x in added_issues))
+    if diff_lines:
+        snippet = "\n".join(diff_lines[:60])
+        if len(diff_lines) > 60:
+            snippet += f"\n... ({len(diff_lines) - 60} more lines)"
+        parts.append(f"```diff\n{snippet}\n```")
+    elif not resolved_issues and not added_issues:
+        parts.append("_No solution or issue changes detected._")
+    return "\n\n".join(parts)
+
+
+def render_winner_banner(
+    scored_runs: list[dict[str, Any]],
+) -> str:
+    """Render a weighted benchmark Winner card when 2+ runs are compared."""
+    if len(scored_runs) < 2:
+        return (
+            '<div class="ar-status-banner ar-status-idle">'
+            '<span class="ar-status-badge">Benchmark</span>'
+            '<span class="ar-status-msg">Select 2–3 saved runs above to compute a weighted Winner score (Cost 40% · Quality 35% · Speed 25%).</span>'
+            "</div>"
+        )
+    winner = max(scored_runs, key=lambda r: r["score"])
+    return (
+        '<div class="ar-status-banner ar-status-completed">'
+        '<span class="ar-status-badge">Winner</span>'
+        f'<span class="ar-status-msg"><strong>{html.escape(str(winner["name"]))}</strong> '
+        f'leads with score <strong>{winner["score"]:.1f}/100</strong> '
+        f'(Cost: ${winner["cost"]:.4f} · Final Severity: {winner["severity_label"]} · '
+        f'Avg Speed: {winner["tps"]:.1f} tok/s)</span>'
+        "</div>"
+    )
 
 
 def render_blackboard_markdown(board: BlackboardState | dict[str, Any] | None) -> str:
     """Format a BlackboardState snapshot as readable Markdown."""
     if not board:
-        return "_No Blackboard snapshot available yet._"
+        return (
+            "### No Blackboard Snapshot Yet\n"
+            "_Start a run in **Live Room** to watch the Leader synthesize the shared Blackboard after each iteration._"
+        )
     if isinstance(board, dict):
         iteration = board.get("iteration", 0)
-        solution = board.get("current_solution", "") or "_No solution drafted yet._"
+        raw_solution = board.get("current_solution", "")
         open_issues = board.get("open_issues", [])
         resolved = board.get("resolved_decisions", [])
         assumptions = board.get("key_assumptions", [])
     else:
         iteration = board.iteration
-        solution = board.current_solution or "_No solution drafted yet._"
+        raw_solution = board.current_solution
         open_issues = board.open_issues
         resolved = board.resolved_decisions
         assumptions = board.key_assumptions
+
+    raw_cleaned = strip_pinned_goal(raw_solution) if raw_solution else ""
+    solution = _normalize_markdown(raw_cleaned) if raw_cleaned else "_No solution drafted yet._"
 
     issues_md = "\n".join(f"- {item}" for item in open_issues) or "- _(none)_"
     resolved_md = "\n".join(f"- {item}" for item in resolved) or "- _(none)_"
@@ -95,6 +492,31 @@ def render_blackboard_markdown(board: BlackboardState | dict[str, Any] | None) -
         f"### Open Issues\n{issues_md}\n\n"
         f"### Resolved Decisions\n{resolved_md}\n\n"
         f"### Key Assumptions\n{assumptions_md}"
+    )
+
+
+def render_compare_blackboard_html(
+    title: str,
+    status: str,
+    total_cost_usd: float,
+    board: BlackboardState | dict[str, Any] | None,
+) -> str:
+    """Render a compact, scrollable HTML card for Compare Runs side-by-side Blackboards."""
+    bb_md = render_blackboard_markdown(board)
+    body_html = render_markdown_safe(bb_md)
+    safe_title = html.escape(title)
+    safe_status = html.escape(status)
+    return (
+        '<div class="ar-compare-card">'
+        '<div class="ar-compare-card-head">'
+        f'<div class="ar-compare-card-title">{safe_title}</div>'
+        '<div class="ar-compare-card-meta">'
+        f'<span class="ar-chip">{safe_status}</span>'
+        f'<span class="ar-chip">${total_cost_usd:.4f}</span>'
+        "</div>"
+        "</div>"
+        f'<div class="ar-turn-body ar-compare-card-body">{body_html}</div>'
+        "</div>"
     )
 
 
@@ -115,27 +537,42 @@ def render_kpi_cards(summary: RunSummary | None) -> str:
         if summary.max_iterations > 0
         else "0 / 0"
     )
+    progress_pct = (
+        min(100, max(0, int(round(summary.current_iteration / summary.max_iterations * 100))))
+        if summary.max_iterations > 0
+        else 0
+    )
+    is_finished = summary.status in {"completed", "stopped", "budget_reached", "error"}
+    status_label = _STATUS_LABELS.get(summary.status, summary.status.title())
+    cost_sub = (
+        f'<span class="ar-kpi-pill ar-kpi-pill-{html.escape(summary.status)}">'
+        f"{html.escape(status_label)}</span>"
+        if is_finished
+        else f"Est. final: ${summary.estimated_final_cost_usd:.4f} · {html.escape(status_label)}"
+    )
+    latency_display = format_duration_ms(summary.avg_latency_ms)
 
     return f"""
 <div class="ar-kpi-grid">
   <div class="ar-kpi-card">
     <div class="ar-kpi-label">Total Cost (USD)</div>
     <div class="ar-kpi-value">${summary.total_cost_usd:.4f}</div>
-    <div class="ar-kpi-sub">Est. final: ${summary.estimated_final_cost_usd:.4f} · Status: {html.escape(summary.status)}</div>
+    <div class="ar-kpi-sub">{cost_sub}</div>
   </div>
   <div class="ar-kpi-card">
     <div class="ar-kpi-label">Total Tokens</div>
     <div class="ar-kpi-value">{summary.total_tokens:,}</div>
-    <div class="ar-kpi-sub">In: {summary.prompt_tokens:,} · Out: {summary.completion_tokens:,} · Reas: {summary.reasoning_tokens:,} · Cache: {summary.cached_tokens:,}</div>
+    <div class="ar-kpi-sub">In: {summary.prompt_tokens:,} · Out: {summary.completion_tokens:,} · Reas (in Out): {summary.reasoning_tokens:,} · Cache: {summary.cached_tokens:,}</div>
   </div>
   <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Latency & Speed</div>
-    <div class="ar-kpi-value">{summary.avg_latency_ms:.0f} ms</div>
+    <div class="ar-kpi-label">Avg Latency & Speed</div>
+    <div class="ar-kpi-value">{html.escape(latency_display)}</div>
     <div class="ar-kpi-sub">Avg speed: {summary.avg_tokens_per_sec:.1f} tok/s</div>
   </div>
   <div class="ar-kpi-card">
     <div class="ar-kpi-label">Iteration & Challenger</div>
     <div class="ar-kpi-value" style="color:{sev_color};">{iter_display}</div>
+    <div class="ar-kpi-progress"><div class="ar-kpi-progress-fill" style="width:{progress_pct}%;background:{sev_color};"></div></div>
     <div class="ar-kpi-sub">Latest verdict: {html.escape(verdict_text)} · Severity: {sev_text}</div>
   </div>
 </div>

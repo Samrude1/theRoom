@@ -19,15 +19,15 @@
 - **System-Locked Challenger (Red Team)**: Always present regardless of team mode. The Leader cannot omit, alter, or silence it. Outputs both critique and structured `severity` (`1–5`) and `verdict` (`REJECT | REVISE | APPROVE`).
 - **Blackboard + Sliding Window Context Management**: Combines an immutable **Pinned Goal**, a versioned **BlackboardState** snapshot per iteration (`current_solution`, `open_issues`, `resolved_decisions`, `key_assumptions`), and a sliding window of the current iteration's turns so discussions scale across 3–100 iterations.
 - **Runtime Controls**:
-  - Graceful **Stop / Abort** button.
-  - Configurable **Budget Cap (USD)**.
-  - Optional **Early Stopping** (stops when the Challenger returns `APPROVE` with `severity <= 1`).
-  - **Human-in-the-Loop** guidance injection mid-run.
+  - **Graceful Stop / Abort**, **Budget Cap (USD)**, **Early Stopping**, **Human-in-the-Loop** guidance injection, and **Repeat Runs (1–5)** consistency mode.
+  - **Config Presets**: Save, load, and delete room setups in SQLite.
+  - **Live OpenRouter Catalog**: Sync 400+ models with `All / Cheap / Reasoning / Free` filters and `[FREE]` / `[CHEAP]` / `[REASONING]` tier badges.
+  - **Keyboard Shortcuts & Theme**: `Ctrl+Enter` to start, `Esc` to stop, and a Dark Lab / Light Theme toggle.
 - **Separate Reasoning Storage**: Models returning `reasoning` / `reasoning_content` have it persisted separately and rendered inside a collapsed `<details>` block rather than mixed into the visible response.
-- **Three-Tab Gradio UI**:
-  1. **Live Room**: Control panel, real-time discussion feed, and Blackboard & Timeline iteration slider (`0 → N`).
-  2. **Live Telemetry & Analytics**: Real-time KPI cards and 3 Plotly charts (Tokens per Iteration, Challenger Pulse, Cost & Latency per Agent/Model).
-  3. **Benchmark & Compare Runs**: Multi-select saved runs from SQLite, comparison table, overlaid severity & cumulative cost chart, side-by-side final Blackboards, and CSV/JSONL exports.
+- **Three-Tab Gradio UI with Sticky Run Header**:
+  1. **Live Room**: Sticky elapsed/budget header, animated running clock & `Thinking...` / `Processing...` indicators, sanitized Markdown turn feed with role filtering, collapsible long turns, and Blackboard & Timeline slider (`0 → N`) with iteration diff view.
+  2. **Live Telemetry & Analytics**: Formatted KPI cards, 4 Plotly charts (Tokens per Iteration, Challenger Pulse with Approve zone, role-colored horizontal Cost & Latency charts), plus **Per-Agent Summary**, **Per-Iteration Breakdown**, and **Challenger Issue Tracker** tables.
+  3. **Benchmark & Compare Runs**: Multi-select saved runs (with **Select Latest 2** / **Clear**), weighted **Winner** banner (`Score`, `Cost / Sev ↓`, `Tags`), overlaid severity/cost & multi-metric **Radar** charts, scrollable side-by-side Blackboards, editable **Run Notes & Tags**, turn-by-turn **Replay** slider, and **Markdown Report (with TL;DR)** / hardened **CSV** / **JSONL** exports.
 
 ---
 
@@ -37,8 +37,8 @@
 - **UI**: Gradio 6 (`gr.Blocks` with async generator streaming)
 - **LLM API**: OpenRouter (`https://openrouter.ai/api/v1`) via `openai.AsyncOpenAI` with usage accounting
 - **Validation**: Pydantic v2
-- **Storage & Exports**: SQLite (`agent_room/runs.db`) + CSV & JSONL exports (`agent_room/exports/`)
-- **Charts & Data**: Plotly, Pandas
+- **Storage & Exports**: SQLite (`agent_room/runs.db`) + Markdown Report (`.md`), CSV (`.csv`), & JSONL (`.jsonl`) exports (`agent_room/exports/`)
+- **Markdown & Charts**: `markdown-it-py` (XSS-safe HTML rendering), Plotly, Pandas
 - **Testing**: pytest, pytest-asyncio
 
 ---
@@ -53,7 +53,9 @@
 │   ├── requirements.txt      # Python dependencies
 │   ├── config.py             # OpenRouter settings, defaults, paths, color tokens
 │   ├── schemas.py            # Pydantic v2 models (RunConfig, AgentConfig, BlackboardState, TurnRecord, ...)
-│   ├── telemetry.py          # SQLite persistence, queries, hardened CSV/JSONL export
+│   ├── telemetry.py          # SQLite persistence, presets, run notes/tags, CSV/MD/JSONL exports
+│   ├── report.py             # Deterministic Markdown end-of-run report builder with TL;DR
+│   ├── model_catalog.py      # Live OpenRouter /models sync, filtering, and tier badges
 │   ├── prompts.py            # System prompts (Leader, Recruiter, Workers, locked Challenger) & context builders
 │   ├── llm_client.py         # OpenRouter AsyncOpenAI client & usage-accounting wrapper
 │   ├── parsers.py            # Robust JSON extraction & structured output parsers with fallbacks
@@ -61,9 +63,9 @@
 │   ├── app.py                # Gradio UI wiring, session RunControl registry, and server entrypoint
 │   ├── ui/
 │   │   ├── __init__.py       # Barrel exports for UI helpers
-│   │   ├── styles.py         # Dark technical lab CSS & shared Plotly layout tokens
-│   │   ├── renderers.py      # Escaped HTML turn feed, Blackboard Markdown, and KPI card renderers
-│   │   └── charts.py         # Plotly telemetry charts & multi-run comparison helpers
+│   │   ├── styles.py         # Dark Lab & Light Theme CSS + shared Plotly layout tokens
+│   │   ├── renderers.py      # Sanitized Markdown feed, running clock/status banner, Blackboard, KPIs
+│   │   └── charts.py         # Plotly telemetry/radar charts, summary tables, & multi-run comparison
 │   └── tests/
 │       └── test_smoke.py     # Smoke tests with mocked AsyncOpenAI client
 ├── docs/
@@ -128,4 +130,5 @@ The test suite verifies SQLite persistence, CSV/JSONL exports, 2-iteration runs 
 - [Architecture](.agents/blueprint/ARCHITECTURE.md)
 - [Style Guide](.agents/blueprint/STYLE_GUIDE.md)
 - [Project Status](.agents/blueprint/PROJECT_STATUS.md)
+- [UI Improvements Backlog](.agents/blueprint/UI_IMPROVEMENTS.md)
 - [Specification](docs/specs.md)

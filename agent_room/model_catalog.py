@@ -163,13 +163,25 @@ def _format_ctx(tokens: int) -> str:
 
 
 def format_model_choices(models: list[OpenRouterModel]) -> list[tuple[str, str]]:
-    """Format OpenRouter models as Gradio Dropdown (label, model_id) tuples."""
+    """Format OpenRouter models as Gradio Dropdown (label, model_id) tuples with tier badges."""
     choices: list[tuple[str, str]] = []
     for m in models:
         ctx = _format_ctx(m.context_length)
+        tags: list[str] = []
         if m.is_free:
-            label = f"{m.id} — FREE ({ctx})"
+            tags.append("[FREE]")
+        elif (
+            m.prompt_per_m <= _CHEAP_PROMPT_MAX_PER_M
+            and m.completion_per_m <= _CHEAP_COMPLETION_MAX_PER_M
+        ):
+            tags.append("[CHEAP]")
+        if m.is_reasoning:
+            tags.append("[REASONING]")
+        badge_suffix = f" {' '.join(tags)}" if tags else ""
+
+        if m.is_free:
+            label = f"{m.id} — FREE ({ctx}){badge_suffix}"
         else:
-            label = f"{m.id} — ${m.prompt_per_m:.2f}/${m.completion_per_m:.2f} / 1M ({ctx})"
+            label = f"{m.id} — ${m.prompt_per_m:.2f}/${m.completion_per_m:.2f} / 1M ({ctx}){badge_suffix}"
         choices.append((label, m.id))
     return choices

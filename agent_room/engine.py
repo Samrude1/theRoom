@@ -277,6 +277,34 @@ def _check_halt(control: RunControl, tracker: _SummaryTracker, config: RunConfig
     return None
 
 
+def _make_active_event(
+    tracker: _SummaryTracker,
+    *,
+    agent_name: str,
+    role: str,
+    model_id: str,
+    phase: str,
+    label: str,
+    iteration: int,
+    max_iterations: int,
+) -> RoomEvent:
+    """Build a pre-call status event describing which agent is actively thinking/processing."""
+    iter_prefix = f"Iteration {iteration}/{max_iterations}" if iteration > 0 else "Iteration 0"
+    return RoomEvent(
+        event_type="status",
+        summary=tracker.snapshot(),
+        message=f"{iter_prefix}: {agent_name} — {phase} ({model_id})",
+        meta={
+            "active_agent": agent_name,
+            "active_role": role,
+            "active_model": model_id,
+            "active_phase": phase,
+            "active_label": label,
+            "iteration": iteration,
+        },
+    )
+
+
 async def _setup_team(
     config: RunConfig,
     store: TelemetryStore,
@@ -439,6 +467,18 @@ async def run_room(
             message="Initialized Iteration 0 Blackboard.",
         )
 
+        if config.team_mode == "dynamic":
+            yield _make_active_event(
+                tracker,
+                agent_name="Leader",
+                role="leader",
+                model_id=config.leader_model,
+                phase="Recruiting specialist team",
+                label="Processing...",
+                iteration=0,
+                max_iterations=config.max_iterations,
+            )
+
         agents, setup_events = await _setup_team(config, store, tracker, client)
         for ev in setup_events:
             yield ev
@@ -480,6 +520,16 @@ async def run_room(
                 yield ev
 
             # 1) Leader sets focus for this iteration.
+            yield _make_active_event(
+                tracker,
+                agent_name=leader.name,
+                role="leader",
+                model_id=leader.model_id,
+                phase="Setting iteration focus",
+                label="Thinking...",
+                iteration=iteration,
+                max_iterations=config.max_iterations,
+            )
             focus_msgs = build_leader_focus_messages(
                 config=config,
                 board=board,
@@ -546,6 +596,16 @@ async def run_room(
                         stop_outer = True
                         break
 
+                    yield _make_active_event(
+                        tracker,
+                        agent_name=worker.name,
+                        role="worker",
+                        model_id=worker.model_id,
+                        phase="Drafting response",
+                        label="Thinking...",
+                        iteration=iteration,
+                        max_iterations=config.max_iterations,
+                    )
                     w_msgs = build_worker_messages(
                         config=config,
                         agent_name=worker.name,
@@ -609,6 +669,16 @@ async def run_room(
                 break
 
             # 3) System-locked Red Team Challenger evaluates.
+            yield _make_active_event(
+                tracker,
+                agent_name=challenger.name,
+                role="challenger",
+                model_id=challenger.model_id,
+                phase="Red Team evaluation",
+                label="Processing...",
+                iteration=iteration,
+                max_iterations=config.max_iterations,
+            )
             chal_msgs = build_challenger_messages(
                 config=config,
                 board=board,
@@ -673,6 +743,16 @@ async def run_room(
                 break
 
             # 4) Leader synthesizes iteration and updates Blackboard snapshot.
+            yield _make_active_event(
+                tracker,
+                agent_name=leader.name,
+                role="leader",
+                model_id=leader.model_id,
+                phase="Synthesizing Blackboard",
+                label="Processing...",
+                iteration=iteration,
+                max_iterations=config.max_iterations,
+            )
             synth_msgs = build_leader_synthesis_messages(
                 config=config,
                 board=board,
@@ -717,7 +797,7 @@ async def run_room(
                 agent_name=leader.name,
                 role="leader",
                 model_id=leader.model_id,
-                raw_output=f"**Iteration {iteration} Synthesis**\n\n{synthesis.summary}",
+                raw_output=f"### Iteration {iteration} Synthesis\n\n{synthesis.summary}",
                 input_messages=synth_msgs,
                 llm_result=synth_res,
             )

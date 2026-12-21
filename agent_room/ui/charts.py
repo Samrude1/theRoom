@@ -9,28 +9,72 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from config import COMPARE_COLORS, SEVERITY_COLORS
+from config import COMPARE_COLORS, ROLE_COLORS, SEVERITY_COLORS
 from schemas import TurnRecord
 from telemetry import TelemetryStore
 
-from .renderers import render_blackboard_markdown
+from .renderers import (
+    format_duration_ms,
+    render_compare_blackboard_html,
+    render_winner_banner,
+)
 from .styles import PLOTLY_LAYOUT_BASE
 
 _LLM_ROLES = {"leader", "worker", "challenger"}
 _COMPARE_COLUMNS = [
     "Run Name",
-    "Models",
+    "Score",
+    "Tags",
+    "Leader",
+    "Workers",
+    "Challenger",
     "Mode",
-    "Iterations",
-    "Total Cost ($)",
-    "Total Tokens",
+    "Iters",
+    "Cost ($)",
+    "Cost / Sev ↓",
+    "Tokens",
     "Avg tok/s",
-    "Final Verdict",
+    "Verdict",
+    "Status",
+]
+_AGENT_SUMMARY_COLUMNS = [
+    "Agent",
+    "Role",
+    "Model",
+    "Tier",
+    "Calls",
+    "In Tokens",
+    "Out Tokens",
+    "Reasoning",
+    "Cost ($)",
+    "Share (%)",
+    "Avg Latency",
+    "Avg tok/s",
+]
+_ITERATION_SUMMARY_COLUMNS = [
+    "Iter",
+    "Tokens",
+    "Cost ($)",
+    "Cost Δ",
+    "Call Time",
+    "Slowest Call",
+    "Severity",
+    "Severity Δ",
+    "Verdict",
+]
+_ISSUE_TRACKER_COLUMNS = [
+    "Issue",
+    "Opened Iter",
+    "Resolved Iter",
     "Status",
 ]
 
 
-def empty_figure(title: str, note: str = "No telemetry yet") -> go.Figure:
+def _short_model_name(model_id: str) -> str:
+    return model_id.split("/", 1)[-1] if model_id else "—"
+
+
+def empty_figure(title: str, note: str = "Start a run in Live Room to populate telemetry") -> go.Figure:
     """Return a styled empty Plotly placeholder figure."""
     fig = go.Figure()
     fig.add_annotation(
@@ -60,19 +104,26 @@ def build_tokens_chart(turns: list[TurnRecord]) -> go.Figure:
     df = pd.DataFrame([t.model_dump() for t in llm_turns])
     grouped = (
         df.groupby("iteration", as_index=False)[
-            ["prompt_tokens", "completion_tokens", "reasoning_tokens"]
+            ["prompt_tokens", "completion_tokens", "reasoning_tokens", "cached_tokens"]
         ]
         .sum()
         .sort_values("iteration")
     )
     fig = go.Figure()
-    for col, label, color in (
+    series = [
         ("prompt_tokens", "Input", "#38bdf8"),
         ("completion_tokens", "Output", "#a78bfa"),
         ("reasoning_tokens", "Reasoning", "#f59e0b"),
-    ):
+    ]
+    if grouped["cached_tokens"].sum() > 0:
+        series.append(("cached_tokens", "Cached", "#22c55e"))
+    for col, label, color in series:
         fig.add_bar(x=grouped["iteration"], y=grouped[col], name=label, marker_color=color)
 
+    layout = {
+        **PLOTLY_LAYOUT_BASE,
+        "legend": {**PLOTLY_LAYOUT_BASE["legend"], "traceorder": "reversed"},
+    }
     fig.update_layout(
         title="Tokens per Iteration",
         barmode="stack",
@@ -80,7 +131,7 @@ def build_tokens_chart(turns: list[TurnRecord]) -> go.Figure:
         yaxis_title="Tokens",
         xaxis={"dtick": 1, "gridcolor": "#1f2937"},
         yaxis={"gridcolor": "#1f2937"},
-        **PLOTLY_LAYOUT_BASE,
+        **layout,
     )
     return fig
 
@@ -109,6 +160,16 @@ def build_challenger_pulse_chart(turns: list[TurnRecord]) -> go.Figure:
             },
         )
     )
+    fig.add_hrect(
+        y0=0.5,
+        y1=1.35,
+        fillcolor="rgba(34, 197, 94, 0.09)",
+        line_width=0,
+        annotation_text="Approve zone (≤1)",
+        annotation_position="bottom right",
+        annotation_font={"color": "#4ade80", "size": 11},
+    )
+    fig.add_hline(y=1, line_dash="dash", line_color="rgba(34, 197, 94, 0.5)", line_width=1)
     fig.update_layout(
         title="Challenger Pulse (Severity 1–5)",
         xaxis_title="Iteration",
@@ -120,52 +181,272 @@ def build_challenger_pulse_chart(turns: list[TurnRecord]) -> go.Figure:
     return fig
 
 
-def build_agent_cost_latency_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Dual subplot showing USD cost and average latency per agent / model."""
+def _group_agent_metrics(turns: list[TurnRecord]) -> pd.DataFrame:
     llm_turns = [t for t in turns if t.role in _LLM_ROLES]
     if not llm_turns:
+        return pd.DataFrame()
+    df = pd.DataFrame([t.model_dump() for t in llm_turns])
+    grouped = (
+        df.groupby(["agent_name", "role", "model_id"], as_index=False)
+        .agg(
+            calls=("turn_index", "count"),
+            prompt_tokens=("prompt_tokens", "sum"),
+            completion_tokens=("completion_tokens", "sum"),
+            reasoning_tokens=("reasoning_tokens", "sum"),
+            cost_usd=("cost_usd", "sum"),
+            avg_latency_ms=("latency_ms", "mean"),
+            avg_tps=("tokens_per_sec", "mean"),
+        )
+    )
+    grouped["avg_latency_s"] = grouped["avg_latency_ms"] / 1000.0
+    grouped["short_model"] = grouped["model_id"].map(_short_model_name)
+    grouped["color"] = grouped["role"].map(lambda r: ROLE_COLORS.get(r, "#38bdf8"))
+    return grouped
+
+
+def build_agent_cost_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Horizontal bar chart showing USD cost per agent, colored by role."""
+    grouped = _group_agent_metrics(turns)
+    if grouped.empty:
+        return empty_figure("Total Cost per Agent (USD)")
+
+    grouped = grouped.sort_values("cost_usd", ascending=True)
+    fig = go.Figure(
+        go.Bar(
+            x=grouped["cost_usd"],
+            y=grouped["agent_name"],
+            orientation="h",
+            marker_color=grouped["color"],
+            customdata=grouped[["model_id", "calls"]].values,
+            hovertemplate=(
+                "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
+                "Cost: $%{x:.4f}<br>Calls: %{customdata[1]}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        title="Total Cost per Agent (USD)",
+        xaxis_title="USD",
+        yaxis_title="",
+        xaxis={"gridcolor": "#1f2937"},
+        yaxis={"gridcolor": "#1f2937"},
+        showlegend=False,
+        **PLOTLY_LAYOUT_BASE,
+    )
+    return fig
+
+
+def build_agent_latency_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Horizontal bar chart showing average latency (seconds) per agent, colored by role."""
+    grouped = _group_agent_metrics(turns)
+    if grouped.empty:
+        return empty_figure("Avg Latency per Agent (s)")
+
+    grouped = grouped.sort_values("avg_latency_s", ascending=True)
+    fig = go.Figure(
+        go.Bar(
+            x=grouped["avg_latency_s"],
+            y=grouped["agent_name"],
+            orientation="h",
+            marker_color=grouped["color"],
+            customdata=grouped[["model_id", "avg_tps"]].values,
+            hovertemplate=(
+                "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
+                "Avg latency: %{x:.2f} s<br>Avg speed: %{customdata[1]:.1f} tok/s<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        title="Avg Latency per Agent (s)",
+        xaxis_title="Seconds",
+        yaxis_title="",
+        xaxis={"gridcolor": "#1f2937"},
+        yaxis={"gridcolor": "#1f2937"},
+        showlegend=False,
+        **PLOTLY_LAYOUT_BASE,
+    )
+    return fig
+
+
+def build_agent_cost_latency_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Combined dual horizontal bar subplot (kept for backwards compatibility)."""
+    grouped = _group_agent_metrics(turns)
+    if grouped.empty:
         return empty_figure("Cost & Latency per Agent / Model")
 
-    df = pd.DataFrame([t.model_dump() for t in llm_turns])
-    df["label"] = df["agent_name"] + "<br>(" + df["model_id"] + ")"
-    grouped = (
-        df.groupby("label", as_index=False)
-        .agg(cost_usd=("cost_usd", "sum"), avg_latency_ms=("latency_ms", "mean"))
-        .sort_values("cost_usd", ascending=False)
-    )
+    grouped = grouped.sort_values("cost_usd", ascending=True)
     fig = make_subplots(
         rows=1,
         cols=2,
-        subplot_titles=("Total Cost (USD)", "Avg Latency (ms)"),
-        horizontal_spacing=0.14,
+        subplot_titles=("Total Cost (USD)", "Avg Latency (s)"),
+        horizontal_spacing=0.16,
     )
-    fig.add_bar(x=grouped["label"], y=grouped["cost_usd"], marker_color="#38bdf8", row=1, col=1)
     fig.add_bar(
-        x=grouped["label"], y=grouped["avg_latency_ms"], marker_color="#a78bfa", row=1, col=2
+        x=grouped["cost_usd"],
+        y=grouped["agent_name"],
+        orientation="h",
+        marker_color=grouped["color"],
+        customdata=grouped["model_id"],
+        hovertemplate="<b>%{y}</b> (%{customdata})<br>Cost: $%{x:.4f}<extra></extra>",
+        row=1,
+        col=1,
+    )
+    fig.add_bar(
+        x=grouped["avg_latency_s"],
+        y=grouped["agent_name"],
+        orientation="h",
+        marker_color=grouped["color"],
+        customdata=grouped["model_id"],
+        hovertemplate="<b>%{y}</b> (%{customdata})<br>Avg: %{x:.2f} s<extra></extra>",
+        row=1,
+        col=2,
     )
     fig.update_layout(
         title="Cost & Latency per Agent / Model",
         showlegend=False,
         **PLOTLY_LAYOUT_BASE,
     )
-    fig.update_yaxes(gridcolor="#1f2937")
+    fig.update_xaxes(gridcolor="#1f2937")
     return fig
 
 
-def _extract_model_summary(run_row: dict[str, Any]) -> str:
+def build_agent_summary_table(turns: list[TurnRecord]) -> pd.DataFrame:
+    """Build per-agent telemetry breakdown table."""
+    grouped = _group_agent_metrics(turns)
+    if grouped.empty:
+        return pd.DataFrame(columns=_AGENT_SUMMARY_COLUMNS)
+
+    total_cost = float(grouped["cost_usd"].sum())
+    grouped = grouped.sort_values("cost_usd", ascending=False)
+    rows: list[dict[str, Any]] = []
+    for _, r in grouped.iterrows():
+        share = (float(r["cost_usd"]) / total_cost * 100.0) if total_cost > 0 else 0.0
+        tier_parts: list[str] = []
+        if float(r["cost_usd"]) == 0.0 and int(r["calls"]) > 0:
+            tier_parts.append("Free")
+        if int(r["reasoning_tokens"]) > 0:
+            tier_parts.append("Reasoning")
+        rows.append(
+            {
+                "Agent": r["agent_name"],
+                "Role": str(r["role"]).title(),
+                "Model": r["short_model"],
+                "Tier": ", ".join(tier_parts) or "Standard",
+                "Calls": int(r["calls"]),
+                "In Tokens": int(r["prompt_tokens"]),
+                "Out Tokens": int(r["completion_tokens"]),
+                "Reasoning": int(r["reasoning_tokens"]),
+                "Cost ($)": round(float(r["cost_usd"]), 4),
+                "Share (%)": round(share, 1),
+                "Avg Latency": format_duration_ms(float(r["avg_latency_ms"])),
+                "Avg tok/s": round(float(r["avg_tps"]), 1),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def build_issue_tracker_table(blackboards: list[Any]) -> pd.DataFrame:
+    """Track each open issue across Blackboard snapshots (opened vs. resolved iteration)."""
+    if not blackboards:
+        return pd.DataFrame(columns=_ISSUE_TRACKER_COLUMNS)
+
+    ordered: list[tuple[int, list[str]]] = []
+    for bb in blackboards:
+        if isinstance(bb, dict):
+            state = bb.get("state", bb)
+            it = int(bb.get("iteration", state.get("iteration", 0)))
+            issues = [str(x).strip() for x in (state.get("open_issues", []) or []) if str(x).strip()]
+        else:
+            it = int(bb.iteration)
+            issues = [str(x).strip() for x in (bb.open_issues or []) if str(x).strip()]
+        if it > 0:
+            ordered.append((it, issues))
+
+    if not ordered:
+        return pd.DataFrame(columns=_ISSUE_TRACKER_COLUMNS)
+
+    ordered.sort(key=lambda item: item[0])
+    tracked: dict[str, dict[str, Any]] = {}
+    for it, issues in ordered:
+        current_set = set(issues)
+        for issue in issues:
+            if issue not in tracked:
+                tracked[issue] = {"opened": it, "resolved": None}
+            elif tracked[issue]["resolved"] is not None:
+                tracked[issue]["resolved"] = None
+        for issue, info in tracked.items():
+            if issue not in current_set and info["resolved"] is None:
+                info["resolved"] = it
+
+    rows: list[dict[str, Any]] = []
+    for issue, info in tracked.items():
+        resolved = info["resolved"]
+        rows.append(
+            {
+                "Issue": issue,
+                "Opened Iter": info["opened"],
+                "Resolved Iter": resolved if resolved is not None else "—",
+                "Status": "Resolved" if resolved is not None else "Open",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def build_iteration_summary_table(turns: list[TurnRecord]) -> pd.DataFrame:
+    """Build per-iteration breakdown with cost/severity deltas and slowest call callout."""
+    llm_turns = [t for t in turns if t.role in _LLM_ROLES and t.iteration > 0]
+    if not llm_turns:
+        return pd.DataFrame(columns=_ITERATION_SUMMARY_COLUMNS)
+
+    by_iter: dict[int, list[TurnRecord]] = {}
+    for t in llm_turns:
+        by_iter.setdefault(t.iteration, []).append(t)
+
+    rows: list[dict[str, Any]] = []
+    prev_cost: float | None = None
+    prev_sev: int | None = None
+    for it in sorted(by_iter):
+        group = by_iter[it]
+        tokens = sum(t.prompt_tokens + t.completion_tokens for t in group)
+        cost = sum(t.cost_usd for t in group)
+        total_ms = sum(t.latency_ms for t in group)
+        slowest = max(group, key=lambda t: t.latency_ms)
+        chal = next((t for t in reversed(group) if t.challenger_severity is not None), None)
+        sev = chal.challenger_severity if chal else None
+        verdict = (chal.challenger_verdict if chal else None) or "—"
+
+        cost_delta = "—" if prev_cost is None else f"{cost - prev_cost:+.4f}"
+        sev_delta = "—" if (prev_sev is None or sev is None) else f"{sev - prev_sev:+d}"
+        rows.append(
+            {
+                "Iter": it,
+                "Tokens": tokens,
+                "Cost ($)": round(cost, 4),
+                "Cost Δ": cost_delta,
+                "Call Time": format_duration_ms(total_ms),
+                "Slowest Call": f"{slowest.agent_name} ({format_duration_ms(slowest.latency_ms)})",
+                "Severity": f"{sev}/5" if sev is not None else "—",
+                "Severity Δ": sev_delta,
+                "Verdict": verdict,
+            }
+        )
+        prev_cost = cost
+        if sev is not None:
+            prev_sev = sev
+    return pd.DataFrame(rows)
+
+
+def _extract_role_models(run_row: dict[str, Any]) -> tuple[str, str, str]:
     try:
         cfg = json.loads(run_row.get("config_json", "{}"))
     except json.JSONDecodeError:
-        return "—"
-    models: list[str] = []
-    if cfg.get("leader_model"):
-        models.append(str(cfg["leader_model"]))
-    for m in cfg.get("worker_models", []) or []:
-        if m and str(m) not in models:
-            models.append(str(m))
-    if cfg.get("challenger_model") and str(cfg["challenger_model"]) not in models:
-        models.append(str(cfg["challenger_model"]))
-    return ", ".join(models) if models else "—"
+        return "—", "—", "—"
+    leader = _short_model_name(str(cfg.get("leader_model", "")))
+    workers = ", ".join(
+        _short_model_name(str(m)) for m in (cfg.get("worker_models", []) or []) if m
+    ) or "—"
+    challenger = _short_model_name(str(cfg.get("challenger_model", "")))
+    return leader, workers, challenger
 
 
 def format_run_choices(store: TelemetryStore) -> list[tuple[str, str]]:
@@ -234,17 +515,37 @@ def build_comparison_outputs(
             for t in turns
             if (t.get("tokens_per_sec") or 0) > 0
         ]
+        leader_m, workers_m, chal_m = _extract_role_models(run_row)
+        total_cost = float(run_row.get("total_cost_usd", 0.0))
+        total_tokens = int(run_row.get("total_tokens", 0))
+        avg_tps = round(sum(speeds) / len(speeds), 1) if speeds else 0.0
+        sev_vals = [
+            int(t["challenger_severity"])
+            for t in turns
+            if t.get("challenger_severity") is not None
+        ]
+        final_sev = sev_vals[-1] if sev_vals else 5
+        if len(sev_vals) >= 2 and sev_vals[0] > sev_vals[-1]:
+            cost_per_sev = f"${total_cost / (sev_vals[0] - sev_vals[-1]):.4f}"
+        else:
+            cost_per_sev = "—"
         rows_data.append(
             {
                 "Run Name": run_row.get("name", run_id),
-                "Models": _extract_model_summary(run_row),
+                "Score": 0.0,
+                "Tags": run_row.get("tags") or "—",
+                "Leader": leader_m,
+                "Workers": workers_m,
+                "Challenger": chal_m,
                 "Mode": run_row.get("team_mode", "?"),
-                "Iterations": f"{run_row.get('completed_iterations', 0)}/{run_row.get('max_iterations', 0)}",
-                "Total Cost ($)": round(float(run_row.get("total_cost_usd", 0.0)), 5),
-                "Total Tokens": int(run_row.get("total_tokens", 0)),
-                "Avg tok/s": round(sum(speeds) / len(speeds), 1) if speeds else 0.0,
-                "Final Verdict": run_row.get("final_verdict") or "—",
+                "Iters": f"{run_row.get('completed_iterations', 0)}/{run_row.get('max_iterations', 0)}",
+                "Cost ($)": round(total_cost, 4),
+                "Cost / Sev ↓": cost_per_sev,
+                "Tokens": total_tokens,
+                "Avg tok/s": avg_tps,
+                "Verdict": run_row.get("final_verdict") or "—",
                 "Status": run_row.get("status", "?"),
+                "_final_sev": final_sev,
             }
         )
 
@@ -282,21 +583,147 @@ def build_comparison_outputs(
 
         final_bb = blackboards[-1]["state"] if blackboards else None
         col_markdowns.append(
-            f"### {label}\n"
-            f"**Status:** `{run_row.get('status')}` · "
-            f"**Cost:** `${float(run_row.get('total_cost_usd', 0.0)):.4f}`\n\n"
-            + render_blackboard_markdown(final_bb)
+            render_compare_blackboard_html(
+                title=label,
+                status=str(run_row.get("status", "?")),
+                total_cost_usd=float(run_row.get("total_cost_usd", 0.0)),
+                board=final_bb,
+            )
         )
 
     while len(col_markdowns) < 3:
-        col_markdowns.append("_No run selected for this slot._")
+        col_markdowns.append("")
 
-    fig.update_layout(title="Run Comparison: Severity & Cumulative Cost", **PLOTLY_LAYOUT_BASE)
-    fig.update_xaxes(title_text="Iteration", dtick=1, gridcolor="#1f2937")
-    fig.update_yaxes(
-        title_text="Severity (1–5)", range=[0.5, 5.5], dtick=1, gridcolor="#1f2937", row=1, col=1
+    compare_layout = {
+        **PLOTLY_LAYOUT_BASE,
+        "margin": {"l": 48, "r": 24, "t": 44, "b": 72},
+        "legend": {
+            "orientation": "h",
+            "y": -0.22,
+            "x": 0.5,
+            "xanchor": "center",
+            "bgcolor": "rgba(17,24,39,0.7)",
+            "bordercolor": "#2b364d",
+            "borderwidth": 1,
+        },
+    }
+    fig.update_layout(title="Run Comparison: Severity & Cumulative Cost", **compare_layout)
+    fig.update_xaxes(
+        title_text="Iteration",
+        dtick=1,
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
     )
-    fig.update_yaxes(title_text="USD", gridcolor="#1f2937", row=1, col=2)
+    fig.update_yaxes(
+        title_text="Severity (1–5)",
+        range=[0.5, 5.5],
+        dtick=1,
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
+        row=1,
+        col=1,
+    )
+    fig.update_yaxes(
+        title_text="USD",
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
+        row=1,
+        col=2,
+    )
+
+    if rows_data:
+        max_cost = max((r["Cost ($)"] for r in rows_data), default=0.0) or 1.0
+        max_tps = max((r["Avg tok/s"] for r in rows_data), default=0.0) or 1.0
+        for r in rows_data:
+            cost_score = (1.0 - (r["Cost ($)"] / max_cost) * 0.85) * 100.0
+            qual_score = ((6 - r["_final_sev"]) / 5.0) * 100.0
+            speed_score = (r["Avg tok/s"] / max_tps) * 100.0
+            r["Score"] = round(0.40 * cost_score + 0.35 * qual_score + 0.25 * speed_score, 1)
+        if len(rows_data) >= 2:
+            best_idx = max(range(len(rows_data)), key=lambda i: rows_data[i]["Score"])
+            rows_data[best_idx]["Run Name"] = f"🏆 {rows_data[best_idx]['Run Name']}"
+        for r in rows_data:
+            r.pop("_final_sev", None)
 
     df = pd.DataFrame(rows_data) if rows_data else empty_df
     return df, fig, col_markdowns[0], col_markdowns[1], col_markdowns[2]
+
+
+def build_comparison_extras(
+    selected_run_ids: list[str],
+    store: TelemetryStore,
+) -> tuple[str, go.Figure]:
+    """Build weighted Winner banner HTML and Radar comparison chart."""
+    if not selected_run_ids:
+        return (
+            render_winner_banner([]),
+            empty_figure("Multi-Metric Radar Comparison", "Select 1–3 runs to compare"),
+        )
+
+    runs_meta: list[dict[str, Any]] = []
+    for idx, run_id in enumerate(selected_run_ids[:3]):
+        details = store.get_run_details(run_id)
+        if not details:
+            continue
+        run_row = details["run"]
+        turns = details["turns"]
+        speeds = [
+            float(t.get("tokens_per_sec", 0.0) or 0.0)
+            for t in turns
+            if (t.get("tokens_per_sec") or 0) > 0
+        ]
+        sevs = [int(t["challenger_severity"]) for t in turns if t.get("challenger_severity") is not None]
+        final_sev = sevs[-1] if sevs else 5
+        runs_meta.append(
+            {
+                "name": str(run_row.get("name", run_id)),
+                "label": f"{run_row.get('name', run_id)} ({run_id[:6]})",
+                "color": COMPARE_COLORS[idx % len(COMPARE_COLORS)],
+                "cost": float(run_row.get("total_cost_usd", 0.0)),
+                "tokens": int(run_row.get("total_tokens", 0)),
+                "tps": sum(speeds) / len(speeds) if speeds else 0.0,
+                "final_sev": final_sev,
+                "severity_label": f"{sevs[-1]}/5" if sevs else "—",
+            }
+        )
+
+    if not runs_meta:
+        return render_winner_banner([]), empty_figure("Multi-Metric Radar Comparison")
+
+    max_cost = max((r["cost"] for r in runs_meta), default=0.0) or 1.0
+    max_tps = max((r["tps"] for r in runs_meta), default=0.0) or 1.0
+    max_tok = max((r["tokens"] for r in runs_meta), default=0) or 1
+
+    categories = ["Cost Efficiency", "Quality (1/Sev)", "Speed (tok/s)", "Token Efficiency"]
+    fig = go.Figure()
+    for r in runs_meta:
+        c_eff = (1.0 - (r["cost"] / max_cost) * 0.85) * 100.0
+        q_eff = ((6 - r["final_sev"]) / 5.0) * 100.0
+        s_eff = (r["tps"] / max_tps) * 100.0
+        t_eff = (1.0 - (r["tokens"] / max_tok) * 0.85) * 100.0
+        r["score"] = round(0.40 * c_eff + 0.35 * q_eff + 0.25 * s_eff, 1)
+
+        vals = [c_eff, q_eff, s_eff, t_eff, c_eff]
+        fig.add_trace(
+            go.Scatterpolar(
+                r=vals,
+                theta=[*categories, categories[0]],
+                fill="toself",
+                name=r["label"],
+                line={"color": r["color"], "width": 2},
+            )
+        )
+
+    fig.update_layout(
+        title="Multi-Metric Radar Comparison (0–100)",
+        polar={
+            "bgcolor": "#0b1020",
+            "radialaxis": {"visible": True, "range": [0, 100], "gridcolor": "#1f2937"},
+            "angularaxis": {"gridcolor": "#1f2937"},
+        },
+        **PLOTLY_LAYOUT_BASE,
+    )
+    return render_winner_banner(runs_meta), fig

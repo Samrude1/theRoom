@@ -1,30 +1,56 @@
 """UI presentation modules for Agent Room (styles, HTML/Markdown renderers, Plotly charts)."""
 
 from .charts import (
+    build_agent_cost_chart,
     build_agent_cost_latency_chart,
+    build_agent_latency_chart,
+    build_agent_summary_table,
     build_challenger_pulse_chart,
+    build_comparison_extras,
     build_comparison_outputs,
+    build_issue_tracker_table,
+    build_iteration_summary_table,
     build_tokens_chart,
     empty_figure,
     format_run_choices,
 )
 from .renderers import (
+    format_duration_ms,
+    render_blackboard_diff,
     render_blackboard_markdown,
+    render_compare_blackboard_html,
     render_kpi_cards,
+    render_run_header,
+    render_status_banner,
     render_turn_feed,
+    render_winner_banner,
+    strip_pinned_goal,
 )
 from .styles import CUSTOM_CSS, PLOTLY_LAYOUT_BASE
 
 __all__ = [
     "CUSTOM_CSS",
     "PLOTLY_LAYOUT_BASE",
+    "build_agent_cost_chart",
     "build_agent_cost_latency_chart",
+    "build_agent_latency_chart",
+    "build_agent_summary_table",
     "build_challenger_pulse_chart",
+    "build_comparison_extras",
     "build_comparison_outputs",
+    "build_issue_tracker_table",
+    "build_iteration_summary_table",
     "build_tokens_chart",
     "empty_figure",
+    "format_duration_ms",
     "format_run_choices",
+    "render_blackboard_diff",
     "render_blackboard_markdown",
+    "render_compare_blackboard_html",
     "render_kpi_cards",
+    "render_run_header",
+    "render_status_banner",
     "render_turn_feed",
+    "render_winner_banner",
+    "strip_pinned_goal",
 ]

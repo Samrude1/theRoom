@@ -14,6 +14,7 @@ from schemas import BlackboardState, RunConfig, TurnRecord, utc_now_iso
 
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_LEGACY_SYNTHESIS_RE = re.compile(r"^\*\*Iteration (\d+) Synthesis\*\*")
 
 
 def _sanitize_csv_cell(value: Any) -> Any:
@@ -21,6 +22,12 @@ def _sanitize_csv_cell(value: Any) -> Any:
     if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
         return f"'{value}"
     return value
+
+
+def _clean_export_text(text: Any) -> str:
+    if text is None:
+        return ""
+    return _LEGACY_SYNTHESIS_RE.sub(r"Iteration \1 Synthesis", str(text))
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -37,7 +44,15 @@ CREATE TABLE IF NOT EXISTS runs (
     total_cost_usd REAL NOT NULL DEFAULT 0.0,
     total_tokens INTEGER NOT NULL DEFAULT 0,
     completed_iterations INTEGER NOT NULL DEFAULT 0,
-    final_verdict TEXT
+    final_verdict TEXT,
+    tags TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS presets (
+    name TEXT PRIMARY KEY,
+    config_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -81,26 +96,29 @@ ON blackboard_snapshots(run_id, iteration);
 """
 
 _CSV_BASE_COLUMNS = [
-    "id",
     "run_id",
     "timestamp",
     "iteration",
     "turn_index",
     "agent_name",
     "role",
+    "model_short",
     "model_id",
     "prompt_tokens",
     "completion_tokens",
     "reasoning_tokens",
     "cached_tokens",
     "cost_usd",
+    "cum_cost_usd",
+    "latency_s",
     "latency_ms",
     "tokens_per_sec",
     "challenger_severity",
     "challenger_verdict",
 ]
 
-_CSV_TEXT_COLUMNS = ["raw_output", "reasoning_content"]
+_CSV_TEXT_COLUMNS = ["raw_output"]
+_CSV_REASONING_COLUMNS = ["reasoning_content"]
 
 
 class TelemetryStore:
@@ -123,6 +141,61 @@ class TelemetryStore:
         """Create required SQLite tables and indexes if they do not exist."""
         with self._connect() as conn:
             conn.executescript(_SCHEMA_SQL)
+            existing_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(runs)").fetchall()
+            }
+            if "tags" not in existing_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+            if "notes" not in existing_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+
+    def update_run_metadata(self, run_id: str, tags: str = "", notes: str = "") -> None:
+        """Update editable tags and notes for a saved run."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET tags = ?, notes = ? WHERE run_id = ?",
+                (tags.strip(), notes.strip(), run_id),
+            )
+
+    def save_preset(self, name: str, config: dict[str, Any]) -> None:
+        """Save or overwrite a named UI configuration preset."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("Preset name cannot be empty.")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO presets (name, config_json, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (cleaned, json.dumps(config, ensure_ascii=False), utc_now_iso()),
+            )
+
+    def list_presets(self) -> list[str]:
+        """Return saved preset names ordered alphabetically."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT name FROM presets ORDER BY name ASC").fetchall()
+        return [str(r["name"]) for r in rows]
+
+    def get_preset(self, name: str) -> dict[str, Any] | None:
+        """Return saved preset config dict by name, or None."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT config_json FROM presets WHERE name = ?",
+                (name,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(row["config_json"])
+        except json.JSONDecodeError:
+            return None
+
+    def delete_preset(self, name: str) -> None:
+        """Delete a named preset if it exists."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM presets WHERE name = ?", (name,))
 
     def save_run(self, config: RunConfig, status: str = "running") -> None:
         """Insert or replace a run record in the database."""
@@ -368,8 +441,13 @@ class TelemetryStore:
                 )
         return str(out_path)
 
-    def export_run_csv(self, run_id: str, include_text: bool = False) -> str:
-        """Export tabular turn telemetry to CSV (optionally including message texts)."""
+    def export_run_csv(
+        self,
+        run_id: str,
+        include_text: bool = False,
+        include_reasoning: bool = False,
+    ) -> str:
+        """Export tabular turn telemetry to CSV with rounded numbers and optional text."""
         out_path = self._safe_export_path(run_id, "csv")
         details = self.get_run_details(run_id)
         if details is None:
@@ -378,13 +456,45 @@ class TelemetryStore:
         columns = list(_CSV_BASE_COLUMNS)
         if include_text:
             columns.extend(_CSV_TEXT_COLUMNS)
+        if include_reasoning:
+            columns.extend(_CSV_REASONING_COLUMNS)
 
-        with out_path.open("w", encoding="utf-8", newline="") as fh:
+        cum_cost = 0.0
+        with out_path.open("w", encoding="utf-8-sig", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             for turn in details["turns"]:
-                sanitized_row = {col: _sanitize_csv_cell(turn.get(col)) for col in columns}
+                cost = float(turn.get("cost_usd") or 0.0)
+                cum_cost += cost
+                latency_ms = float(turn.get("latency_ms") or 0.0)
+                tps = float(turn.get("tokens_per_sec") or 0.0)
+                model_id = str(turn.get("model_id") or "")
+                row_data: dict[str, Any] = {
+                    **turn,
+                    "model_short": model_id.split("/", 1)[-1] if model_id else "",
+                    "cost_usd": round(cost, 6),
+                    "cum_cost_usd": round(cum_cost, 6),
+                    "latency_s": round(latency_ms / 1000.0, 2),
+                    "latency_ms": round(latency_ms, 1),
+                    "tokens_per_sec": round(tps, 1),
+                    "raw_output": _clean_export_text(turn.get("raw_output")),
+                }
+                sanitized_row = {col: _sanitize_csv_cell(row_data.get(col)) for col in columns}
                 writer.writerow(sanitized_row)
+        return str(out_path)
+
+    def export_run_markdown(self, run_id: str, include_transcript: bool = False) -> str:
+        """Export a human-readable Markdown report with a TL;DR at the top."""
+        from report import build_markdown_report
+
+        out_path = self._safe_export_path(run_id, "md")
+        details = self.get_run_details(run_id)
+        if details is None:
+            raise ValueError(f"Run not found: {run_id}")
+        out_path.write_text(
+            build_markdown_report(details, include_transcript=include_transcript),
+            encoding="utf-8",
+        )
         return str(out_path)
 
 
@@ -432,9 +542,12 @@ def export_run_jsonl(
 def export_run_csv(
     run_id: str,
     include_text: bool = False,
+    include_reasoning: bool = False,
     db_path: Path | str = DB_PATH,
     exports_dir: Path | str = EXPORTS_DIR,
 ) -> str:
     return TelemetryStore(db_path=db_path, exports_dir=exports_dir).export_run_csv(
-        run_id, include_text=include_text
+        run_id,
+        include_text=include_text,
+        include_reasoning=include_reasoning,
     )

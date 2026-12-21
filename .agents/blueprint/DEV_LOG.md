@@ -51,3 +51,16 @@ Chronological record of architectural decisions, completed sprints, and developm
   - `py_compile`: passed across all 12 Python modules.
   - `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **5 passed**.
   - Live server probe (`http://127.0.0.1:7860`): **HTTP 200 OK** in 1.5s.
+
+---
+
+### 2026-12-21 — Security Hardening, Live OpenRouter Catalog & Session Checkpoint
+- **Security Fixes (`/security`)**:
+  - Resolved `LOW-01` (`_safe_export_path`) and `LOW-02` (`_sanitize_csv_cell`) in `agent_room/telemetry.py` with tests in `agent_room/tests/test_smoke.py`.
+- **Live OpenRouter Model Catalog**:
+  - Added `agent_room/model_catalog.py` using `httpx` to fetch `GET https://openrouter.ai/api/v1/models`, parse `$/1M` pricing, context window, free status, and reasoning support, and pin `DEFAULT_MODELS` at the top.
+  - Wired **Sync OpenRouter Models** and `All / Cheap (≤$0.50/M) / Reasoning / Free` filters into `agent_room/app.py`, preserving currently selected model IDs across filter switches.
+  - Verified live fetch returned **449 models** (25 Free, 230 Cheap, 355 Reasoning).
+- **Git & Release**:
+  - Updated `README.md` to match the modular layout and pytest config.
+  - Pushed commits `8860a11` (initial scaffold), `1e01a62` (modular refactor & security hardening), and `bd36405` (live OpenRouter model catalog) to `origin/main`.
