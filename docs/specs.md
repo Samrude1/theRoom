@@ -1,130 +1,133 @@
-# Projektispesifikaatio: Agent Room – Moniagenttinen keskustelu- ja benchmark-kotilabra
+# Project Specification: Agent Room — Multi-Agent Discussion & Benchmark Lab
 
-## 1. Projektin visio ja tavoite
+## 1. Project Vision & Goals
 
-**Agent Room** on paikallisesti ajettava moniagenttijärjestelmä ja benchmark-työkalu, jossa useat kielimallipohjaiset agentit ratkovat annettua ongelmaa keskustelemalla keskenään säädettävän määrän iteraatioita (esim. 3, 10 tai 100 kierrosta).
+**Agent Room** is a locally run multi-agent discussion system and LLM benchmarking lab where multiple language-model agents collaborate to solve a given problem across a configurable number of iterations (e.g., 2, 10, or 100 rounds).
 
-Järjestelmän kaksi päätavoitetta ovat:
-1. **Emergentin dynamiikan ja aiheen evoluution tutkiminen:** Miten ratkaisu kehittyy iteraatioiden kasvaessa, miten eri malliperheet (esim. Qwen 3.8 Flash, Qwen 4, Kimi) keskustelevat keskenään ja tulevat "toimeen", sekä milloin esiintyy sykofantiaa (liian nopea yksimielisyys) tai tavoitteiden liukumaa (*goal drift*).
-2. **Tarkka raakadatan seuranta ja mallien vertailu (Benchmarking):** Jokaisesta LLM-kutsusta kerätään atomiset telemetriatiedot (tokenit, reasoning-tokenit, välimuisti, tarkka USD-kustannus, latenssi, nopeus), jotta sama ongelma voidaan ajaa eri mallikokoonpanoilla ja vertailla tuloksia rinnakkain.
+The system has two primary goals:
 
----
-
-## 2. Teknologiapino ja riippuvuudet
-
-* **Kieli:** Python 3.11+
-* **Käyttöliittymä:** Gradio (uusin vakaa versio, hyödyntäen `yield`-pohjaista reaaliaikaista päivitystä ja Plotly- tai Gradio-graafeja)
-* **LLM-rajapinta:** OpenRouter API (`openai`-Python-kirjaston `AsyncOpenAI` / `OpenAI` -client osoitteella `base_url="https://openrouter.ai/api/v1"`)
-* **Tietomallit & validointi:** Pydantic v2
-* **Tallennus:** SQLite (paikallinen `runs.db`) + JSONL- ja CSV-vienti raakadatalle
-* **Konfiguraatio:** `.env`-tiedosto (`OPENROUTER_API_KEY`)
+1. **Study Emergent Dynamics & Topic Evolution:** Observe how a solution evolves across iterations, how different model families (e.g., Qwen, Kimi, Gemini, DeepSeek) interact, and when premature agreement (*sycophancy*) or *goal drift* emerges.
+2. **Capture Exact Telemetry & Benchmark Runs:** Record atomic metrics from every LLM call (prompt, completion, reasoning, and cached tokens, exact USD cost, latency, and tokens/sec) in SQLite so the same problem can be run across different model lineups and compared side by side.
 
 ---
 
-## 3. Projektin hakemistorakenne
+## 2. Tech Stack & Dependencies
+
+- **Language:** Python 3.11+
+- **UI:** Gradio 6 (`gr.Blocks` with `async` generator streaming and `show_progress="hidden"`)
+- **LLM API:** OpenRouter API (`https://openrouter.ai/api/v1`) via `openai.AsyncOpenAI` with usage accounting
+- **Data Models & Validation:** Pydantic v2
+- **Storage & Exports:** SQLite (`agent_room/runs.db`) + Markdown Report (`.md`), CSV (`.csv`, standard or EU/Finnish `; + ,`), and JSONL (`.jsonl`) exports (`agent_room/exports/`)
+- **Markdown & Charts:** `markdown-it-py` (XSS-safe HTML rendering), Plotly, Pandas
+- **Configuration:** `.env` file (`OPENROUTER_API_KEY`)
+- **Testing:** `pytest`, `pytest-asyncio`
+
+---
+
+## 3. Project Directory Structure
 
 ```text
 agent_room/
 ├── .env.example          # OPENROUTER_API_KEY=...
-├── requirements.txt      # gradio, openai, pydantic, plotly, pandas, python-dotenv
-├── config.py             # OpenRouter-asetukset, oletusmallit, vakiot
-├── schemas.py            # Pydantic-skeemat (RunConfig, AgentConfig, Blackboard, TurnRecord)
-├── telemetry.py          # SQLite-kerros, tallennus, kyselyt, CSV/JSONL-export
-├── prompts.py            # System-promptit (Johtaja, Rekrytoija, Työntekijä, Haastaja)
-├── engine.py             # Asynkroninen keskustelumoottori, Blackboard-hallinta, OpenRouter-kutsut
-└── app.py                # Gradio-käyttöliittymä (3 päävälilehteä)
+├── pytest.ini            # Pytest async fixture loop scope configuration
+├── requirements.txt      # gradio, openai, pydantic, plotly, pandas, markdown-it-py, python-dotenv, pytest
+├── config.py             # OpenRouter settings, defaults, paths, role/severity/verdict color tokens
+├── schemas.py            # Pydantic v2 models (RunConfig, AgentConfig, BlackboardState, TurnRecord, ...)
+├── telemetry.py          # SQLite persistence, presets, run notes/tags, CSV/MD/JSONL exports
+├── report.py             # Deterministic Markdown end-of-run report builder with TL;DR
+├── model_catalog.py      # Live OpenRouter /models sync, filtering, and tier badges
+├── prompts.py            # System prompts (Leader, Recruiter, Workers, locked Challenger) & context builders
+├── llm_client.py         # OpenRouter AsyncOpenAI client & usage-accounting wrapper
+├── parsers.py            # Robust JSON extraction & structured output parsers with fallbacks
+├── engine.py             # Async orchestration loop, RunControl, Blackboard + Sliding Window state machine
+├── app.py                # Gradio UI wiring, session RunControl registry, and server entrypoint
+├── ui/
+│   ├── __init__.py       # Barrel exports for UI helpers
+│   ├── styles.py         # Dark Lab & Light Theme CSS + shared Plotly layout tokens
+│   ├── renderers.py      # Sanitized Markdown feed, running clock/status banner, Blackboard, KPIs
+│   └── charts.py         # Plotly telemetry/radar charts, summary tables, & multi-run comparison
+└── tests/
+    └── test_smoke.py     # Smoke tests with mocked AsyncOpenAI client
+```
 
-4. Ydinarkkitehtuuri ja toimintalogiikka
-4.1. Tiimimoodit ja roolit
-Järjestelmässä on kaksi käyttäjän valittavissa olevaa tiimimoodia:
+---
 
-Moodi A – Kiinteä tiimi (Benchmark-moodi): Käyttäjä määrittää kiinteän tiimin (esim. 1 Johtaja + 2 Analyytikkoa + 1 Haastaja) ja valitsee kullekin roolille oman OpenRouter-mallin. Tarkoitettu toistettaviin A/B-vertailuihin.
+## 4. Core Architecture & Operating Logic
 
-Moodi B – Dynaaminen tiimi (Johtaja kasaa): Kierros 0 on Rekrytointikierros. Johtaja lukee tehtävänannon ja luo lennosta 1–N asiantuntijaa (määrittää kullekin nimen, roolin, lyhyen system-promptin ja näkökulman). Käyttäjä asettaa kovan ylärajan (max_workers, esim. 2–5).
+### 4.1. Team Modes & Roles
 
-Kovakoodattu sääntö – Haastaja (Red Team):
+The system supports two user-selectable team modes:
 
-Huoneessa on aina vähintään yksi Haastaja, riippumatta tiimimoodista.
+- **Mode A — Fixed Team (Benchmark Mode):** The user configures a reproducible lineup (Leader + Architect + Pragmatist + Challenger) and assigns a custom OpenRouter model ID to each role for A/B comparisons.
+- **Mode B — Dynamic Team (Leader Recruits):** Iteration 0 is a recruitment round. The Leader reads the problem statement and dynamically creates `1..max_workers` complementary specialist agents (defining each agent's name, specialty, perspective, and concise system prompt).
 
-Haastaja on järjestelmätasolla lukittu: Johtaja ei voi jättää sitä pois, muuttaa sen perusohjetta tai hiljentää sitä.
+**Hardcoded Rule — System-Locked Challenger (Red Team):**
 
-4.2. Kontekstinhallinta (Kestää 3–100 iteraatiota)
-Raaka chattihistoria ei skaalaudu 100 iteraatioon. Järjestelmä käyttää Blackboard + Sliding Window -arkkitehtuuria:
+- At least one Challenger is always present in the room, regardless of team mode.
+- The Challenger is locked at the system level: the Leader cannot omit it, alter its core mandate, or silence it.
 
-Pinned Goal: Alkuperäinen tehtävänanto ja onnistumiskriteerit sisällytetään muuttumattomina jokaisen agentin kontekstiin joka kierroksella.
+### 4.2. Context Management (Scales Across 3–100 Iterations)
 
-Blackboard (Shared State): Yhteinen strukturoitu työtila (current_solution, open_issues, resolved_decisions, key_assumptions), jota Johtaja päivittää jokaisen iteraation lopussa. Jokainen iteraatio tallennetaan omana snapshotinaan, jotta aiheen kehitystä voidaan kelata aikajanalla.
+Raw chat history does not scale to 100 iterations. The engine uses a **Blackboard + Sliding Window** architecture:
 
-Sliding Window: Agentit näkevät raakana vain kuluvan iteraation keskustelun (sekä valinnaisesti edellisen iteraation tiivistelmän) + ajantasaisen Blackboardin.
+- **Pinned Goal:** The original Problem Statement and Success Criteria are injected immutably into every agent's context on every turn.
+- **Blackboard (Shared State):** A structured workspace (`current_solution`, `open_issues`, `resolved_decisions`, `key_assumptions`) updated by the Leader at the end of each iteration. Every iteration saves its own snapshot for timeline scrubbing and diffing.
+- **Sliding Window:** Agents see only the current iteration's turns (plus an optional concise summary of the previous iteration) alongside the up-to-date Blackboard.
 
-4.3. Vapaa keskustelu vs. strukturoitu metadata
-Työntekijöiden keskustelu on vapaata luonnollista kieltä: Agentit puhuvat keskenään luonnollisesti ja viittaavat toisiinsa nimellä, jotta eri mallien keskinäinen kemia ja vuorovaikutus on nähtävissä.
+### 4.3. Natural Discussion vs. Structured Metadata
 
-Strukturoitu metadata kerätään vain iteraation lopussa:
+- **Free-Form Worker Discussion:** Specialists converse in natural English and reference teammates by name so model chemistry and interaction dynamics remain observable.
+- **Structured End-of-Iteration Metadata:**
+  - The **Challenger** returns a natural-language critique plus structured `severity` (`1–5`) and `verdict` (`REJECT | REVISE | APPROVE`).
+  - The **Leader** returns a synthesis summary plus an updated `BlackboardState` object.
 
-Haastaja palauttaa vapaan kritiikin lisäksi strukturoidun arvion: severity (kokonaisluku 1–5) ja verdict (REJECT | REVISE | APPROVE).
+### 4.4. Single-Run Lifecycle
 
-Johtaja palauttaa yhteenvedon lisäksi päivitetyn BlackboardState-objektin.
+1. **Iteration 0 (Setup):** Persist `RunConfig` to SQLite. Initialize the Iteration 0 Blackboard. If `dynamic` mode is active, the Leader recruits worker agents via structured JSON output.
+2. **Iteration `i` (`1 → max_iterations`):**
+   - Check halt flags (`stop_requested`, `max_budget_usd` reached).
+   - Drain any queued Human-in-the-Loop (HITL) messages into the room context.
+   - **Leader (Focus):** Defines the iteration's focus based on the latest Blackboard and previous Challenger critique.
+   - **Workers:** Discuss freely across `discussion_rounds_per_iteration` rounds.
+   - **Challenger:** Evaluates the proposal for logical gaps and edge cases, returning `severity` (`1–5`) and `verdict`.
+   - **Leader (Synthesis):** Updates the Blackboard and persists the iteration snapshot.
+   - **Early Stopping (optional):** If enabled and the Challenger returns `APPROVE` with `severity <= 1`, end the run cleanly before `max_iterations`.
+3. **Completion:** Update final run statistics in SQLite (`status`: `completed | stopped | budget_reached | error`).
 
-4.4. Yhden ajon elinkaari
-Kierros 0 (Setup): Tallennetaan RunConfig tietokantaan. Jos dynaaminen moodi on päällä, Johtaja generoi työntekijäagentit (JSON-ulostulona).
+---
 
-Kierros i (1 → max_iterations):
+## 5. OpenRouter Integration & Telemetry
 
-Tarkista keskeytysliput (stop_requested, max_budget_usd saavutettu).
+### 5.1. API Calls & Usage Accounting
 
-Jos käyttäjä on lähettänyt Human-in-the-Loop -viestin, injektoi se huoneen kontekstiin kierroksen alkuun.
+Calls use OpenRouter's OpenAI-compatible API (`https://openrouter.ai/api/v1`) with `extra_body={"usage": {"include": True}}`. For every call, `llm_client.py` parses:
 
-Johtaja: Määrittelee kierroksen fokuksen Blackboardin ja edellisen kritiikin pohjalta.
+- `prompt_tokens` (`int`)
+- `completion_tokens` (`int`)
+- `reasoning_tokens` (`int`, from `usage.completion_tokens_details.reasoning_tokens`, default `0`)
+- `cached_tokens` (`int`, from `usage.prompt_tokens_details.cached_tokens`, default `0`)
+- `cost_usd` (`float`, from `usage.cost`, default `0.0`)
+- `latency_ms` (`float`, measured wall-clock duration)
+- `tokens_per_sec` (`float`, `completion_tokens / (latency_ms / 1000)`)
 
-Työntekijät: Keskustelevat vapaasti keskenään (säädettävä discussion_rounds_per_iteration, oletus 1–2 kierrosta) ja kehittävät ratkaisua.
+If a model returns a separate reasoning chain (`reasoning` / `reasoning_content`), it is stored in `reasoning_content` and never mixed into the visible turn response.
 
-Haastaja: Arvioi ehdotuksen, etsii loogiset aukot ja reunatapaukset, antaa severity (1–5) ja verdict.
+### 5.2. Model Catalog & Presets
 
-Johtaja (Synteesi): Päivittää Blackboardin ja tallentaa kierroksen snapshotin.
+The UI includes quick-select preset models, free-text entry for any OpenRouter model ID, and a live **Sync OpenRouter Models** button (`/models`) with `All / Cheap (≤$0.50/M) / Reasoning / Free` filters and `[FREE]` / `[CHEAP]` / `[REASONING]` tier badges:
 
-Early Stopping (valinnainen asetus): Jos päällä ja Haastaja antaa APPROVE (ja severity <= 1), ajo voidaan päättää ennen max_iterations-rajaa.
+- `qwen/qwen3.8-flash`
+- `moonshotai/kimi-k2.7-code`
+- `google/gemini-2.5-flash`
+- `deepseek/deepseek-chat`
 
-Päättyminen: Päivitetään ajon kokonaistilastot SQLiteen (status: completed | stopped | budget_reached | error).
+---
 
-5. OpenRouter-integraatio ja telemetria
-5.1. API-kutsu ja kustannusten luku
-Käytetään OpenRouterin OpenAI-yhteensopivaa rajapintaa (https://openrouter.ai/api/v1).
+## 6. Data Models (Pydantic & SQLite)
 
-OpenRouter palauttaa vastauksen usage-objektissa automaattisesti tarkat tiedot (Usage Accounting). Moottorin tulee parsia joka kutsusta:
+### 6.1. Core Pydantic Schemas (`schemas.py`)
 
-prompt_tokens (int)
-
-completion_tokens (int)
-
-reasoning_tokens (int, esim. usage.completion_tokens_details.reasoning_tokens, oletus 0 jos puuttuu)
-
-cached_tokens (int, esim. usage.prompt_tokens_details.cached_tokens, oletus 0 jos puuttuu)
-
-cost_usd (float, OpenRouterin usage.cost -kenttä; fallback 0.0 jos puuttuu)
-
-latency_ms (float, mitattu seinäkelloaika kutsun ympärillä)
-
-tokens_per_sec (float, completion_tokens / (latency_ms / 1000))
-
-Jos malli palauttaa erillisen päättelyketjun (reasoning / reasoning_content), se tallennetaan omaan kenttäänsä eikä sekoiteta lopulliseen puheenvuoroon.
-
-5.2. Mallivalikoima
-Käyttöliittymässä tulee olla esitäytetty pikavalintalista kevyille ja kustannustehokkaille malleille (sekä vapaa tekstisyöttö mille tahansa OpenRouter model ID:lle):
-
-qwen/qwen3.8-flash (ja muut uudet Qwen-variantit vapaasti syötettävissä)
-
-moonshotai/kimi-k2.7-code (sekä muut Kimi-mallit)
-
-google/gemini-2.5-flash
-
-deepseek/deepseek-chat
-
-Mahdollisuus hakea tai syöttää vapaasti mikä tahansa OpenRouterin mallitunniste (esim. tulevat Qwen 4 -mallit).
-
-6. Tietomallit (Pydantic & SQLite)
-6.1. Keskeiset Pydantic-skeemat (schemas.py)
-Python
+```python
 class AgentConfig(BaseModel):
     name: str
     role: Literal["leader", "worker", "challenger"]
@@ -132,17 +135,20 @@ class AgentConfig(BaseModel):
     system_prompt: str
     temperature: float = 0.7
 
+
 class BlackboardState(BaseModel):
-    iteration: int
-    current_solution: str
-    open_issues: list[str]
-    resolved_decisions: list[str]
-    key_assumptions: list[str]
+    iteration: int = 0
+    current_solution: str = ""
+    open_issues: list[str] = []
+    resolved_decisions: list[str] = []
+    key_assumptions: list[str] = []
+
 
 class ChallengerEvaluation(BaseModel):
     critique: str
-    severity: int  # 1 (pieni) - 5 (kriittinen)
+    severity: int  # 1 (minor) - 5 (critical)
     verdict: Literal["REJECT", "REVISE", "APPROVE"]
+
 
 class TurnRecord(BaseModel):
     id: str
@@ -164,91 +170,61 @@ class TurnRecord(BaseModel):
     tokens_per_sec: float = 0.0
     challenger_severity: int | None = None
     challenger_verdict: str | None = None
-6.2. SQLite-tietokantataulut (telemetry.py)
-runs: run_id (PK), created_at, name / tag, problem_statement, success_criteria, team_mode, max_iterations, max_budget_usd, config_json, status, total_cost_usd, total_tokens, completed_iterations.
+```
 
-turns: Kaikki TurnRecord-kentät + input_messages_json (täysi toistettavuus).
+### 6.2. SQLite Tables & Exports (`telemetry.py`, `report.py`)
 
-blackboard_snapshots: run_id, iteration, state_json, created_at.
+- **`runs`**: `run_id` (PK), `created_at`, `name`, `problem_statement`, `success_criteria`, `team_mode`, `max_iterations`, `max_budget_usd`, `config_json`, `status`, `total_cost_usd`, `total_tokens`, `completed_iterations`, `final_verdict`, `tags`, `notes`.
+- **`turns`**: All `TurnRecord` fields + `input_messages_json` for full reproducibility.
+- **`blackboard_snapshots`**: `run_id`, `iteration`, `state_json`, `created_at`.
+- **`presets`**: `name` (PK), `config_json`, `updated_at` for saved UI configuration presets.
 
-Lisäksi telemetry.py tarjoaa funktiot:
+Export functions:
 
-export_run_jsonl(run_id) -> palauttaa tiedostopolun täydelle raakadatalle.
+- `export_run_markdown(run_id, include_transcript=False)` — generates a deterministic `.md` report with a top-level **TL;DR**, tables, and optional collapsible transcript.
+- `export_run_csv(run_id, include_text=False, include_reasoning=False, eu_locale=False)` — generates a formula-safe, `utf-8-sig` CSV (with optional EU/Finnish `;` delimiter and comma decimals).
+- `export_run_jsonl(run_id)` — exports complete raw run metadata, turns, and Blackboard snapshots.
 
-export_run_csv(run_id) -> palauttaa taulukkomuotoisen CSV:n (ilman pitkiä viestitekstejä tai valinnaisesti niiden kanssa) helppoon analytiikkaan.
+---
 
-7. Gradio-käyttöliittymän spesifikaatio (app.py)
-Käyttöliittymä rakennetaan kolmeen selkeään välilehteen (gr.Tabs):
+## 7. Gradio UI Specification (`app.py`, `ui/`)
 
-Välilehti 1: Live-huone (Ohjaus & Keskustelu)
-Vasen sarake (Ohjauspaneeli):
+The interface features a **Dark Lab / Light Theme** toggle, `Ctrl+Enter` / `Esc` shortcuts, a sticky run header (live elapsed timer, running clock, and budget bar), and three tabs (`gr.Tabs`):
 
-Ajon nimi / tagi (esim. "Qwen3.8 vs Kimi - Testi 1").
+### Tab 1: Live Room (Controls & Discussion)
 
-Tehtävänanto (Textbox) + valinnaiset onnistumiskriteerit.
+- **Left Column (Control Panel):** Config Presets (Save / Load / Delete), Run Name/Tag, Problem Statement, Success Criteria, Team Mode (`Fixed` / `Dynamic`), `Max Workers`, `Discussion Rounds / Iter`, Live OpenRouter Catalog filter + sync, per-role model dropdowns, `Iterations`, `Budget Cap (USD)`, `Repeat Runs (Consistency)`, `Early Stopping`, `Start` / `Stop`, animated running-clock status banner, and Human-in-the-Loop message injection.
+- **Right Column (Live View):**
+  - **Sub-tab A — Live Discussion:** Role filter (`All`, `Leader`, `Workers`, `Challenger`, `Errors`), Jump-to-latest anchor, sanitized Markdown turn cards, collapsible long turns, collapsed `<details>` reasoning chains, red error callouts, and an active `Thinking...` / `Processing...` card.
+  - **Sub-tab B — Blackboard & Timeline:** Iteration snapshot slider (`0 → N`), cleaned Blackboard Markdown view, and collapsible **Changes from Previous Iteration** diff accordion.
 
-Tiimimoodi (Radio: Kiinteä / Johtaja kasaa) + max_workers -slideri.
+### Tab 2: Live Telemetry & Analytics
 
-Mallivalitsimet (vapaasti muokattavat Dropdownit) per rooli: Johtaja, Työntekijä 1, Työntekijä 2, Haastaja.
+- **KPI Cards:** Total Cost & Status pill, Total Tokens (`In`, `Out`, `Reas (in Out)`, `Cache`), Avg Latency & Speed, and Iteration progress bar & Challenger verdict.
+- **Plotly Charts:** Tokens per Iteration, Challenger Pulse (with `Approve zone ≤ 1`), and side-by-side role-colored horizontal Cost & Latency charts.
+- **Breakdown Tables:** Per-Agent Summary, Per-Iteration Breakdown (with `Cost Δ`, `Severity Δ`, and `Slowest Call`), and Challenger Issue Tracker.
 
-Iteraatiot (Slider / Number: 1–100), Budjettikatto USD (Number, esim. 0.50), Early Stopping (Checkbox).
+### Tab 3: Benchmark & Compare Runs
 
-Napit: Käynnistä, Pysäytä / Keskeytä.
+- **Run Comparison:** Multi-select saved runs (plus **Select Latest 2** / **Clear** / **Refresh Runs**), weighted **Winner** banner, Comparison Table (`Score`, `Tags`, `Cost / Sev ↓`, per-role models), overlaid Severity & Cumulative Cost chart, Multi-Metric Radar chart, and scrollable side-by-side final Blackboards.
+- **Export Run Data:** 3-step export flow (`1. Choose Saved Run` → `2. Choose Format` (`MD` / `CSV` / `JSONL`) → `Export`), with collapsed **Export Options** (`Include full discussion text`, `Include model reasoning`, `EU / Finnish CSV`).
+- **Run Notes & Tags:** Editable tags and notes persisted in SQLite.
+- **Replay Mode:** Turn-by-turn replay slider for any saved run.
 
-Human-in-the-Loop: Tekstikenttä + nappi "Heitä viesti huoneeseen" (injektoi käyttäjän ohjauksen seuraavaan kierrokseen).
+---
 
-Oikea / Keskisarake (Live-näkymä):
+## 8. System Prompt Design Principles (`prompts.py`)
 
-Ala-välilehti A – Live-keskustelu: Reaaliajassa päivittyvä syöte. Jokainen puheenvuoro näyttää roolin, nimen, mallin, kierroksen ja kustannuksen. Jos reasoning_content on olemassa, se renderöidään suljetun <details><summary>Näytä päättelyketju</summary>...</details> -lohkon sisään.
+- **Leader:** Keeps the room anchored on the Pinned Goal, sets each iteration's focus, and synthesizes results into the Blackboard. Hard rule: never ignore, dismiss, or soften Challenger findings (`severity 3–5`).
+- **Workers:** Encouraged to hold natural, constructive, independent dialogue with teammates by name. Fixed mode pairs complementary roles (Architect/Strategist vs. Pragmatist/Implementer).
+- **Challenger (Red Team):** Strictly adversarial, high-signal verification. Anti-sycophancy rule: never rubber-stamp weak proposals; assign realistic severity (`3–5`) when concrete flaws remain and reserve `APPROVE` (`severity 1`) for thorough solutions.
 
-Ala-välilehti B – Blackboard & Aikajana: Näyttää yhteisen työtilan. Yläreunassa Iteraatio-slideri (1 → N), jolla käyttäjä voi kelata Blackboardin tilaa taakse- ja eteenpäin nähdäkseen aiheen evoluution.
+---
 
-Välilehti 2: Live-telemetria & Analytiikka
-KPI-kortit (päivittyvät reaaliajassa):
+## 9. Implementation Roadmap
 
-Kokonaiskustannus ($0.0000) & arvioitu loppuhinta
-
-Tokenit yhteensä (eriteltynä: Input / Output / Reasoning / Cached)
-
-Keskimääräinen latenssi (ms) ja nopeus (tok/s)
-
-Nykyinen iteraatio & Haastajan viimeisin severity
-
-Plotly-graafit:
-
-Tokenit per iteraatio (Stacked Bar/Line: Input, Output, Reasoning) – näyttää pysyykö konteksti kurissa.
-
-Haastajan pulssi (severity 1–5) yli iteraatioiden – paljastaa sykofantian, junnaamisen tai goal driftin.
-
-Kustannus ja latenssi per agentti / malli – näyttää mikä rooli tai malli kuluttaa eniten resursseja.
-
-Välilehti 3: Benchmark & Ajojen vertailu (Compare Runs)
-Monivalinta (Dropdown / CheckboxGroup) aiemmista SQLiteen tallennetuista ajoista (valitse 2–3 ajoa).
-
-Vertailutaulukko (Dataframe): Ajon nimi, mallit, iteraatiot, kokonaishinta ($), tokenit yhteensä, keskimääräinen tok/s, lopullinen verdict.
-
-Vertailugraafi: Valittujen ajojen severity-käyrät ja kumulatiiviset kustannukset samassa koordinaatistossa.
-
-Lopputulosten vertailu: Valittujen ajojen lopulliset Blackboard-ratkaisut rinnakkain Markdown-sarakkeissa.
-
-Vientinapit: Export CSV ja Export JSONL valitulle ajolle.
-
-8. System-promptien suunnitteluperiaatteet (prompts.py)
-Johtaja (Leader): Pitää huoneen fokuksessa alkuperäisessä tehtävässä (Pinned Goal), jakaa seuraavan kierroksen painopisteen ja tiivistää tulokset Blackboardiin. Ei saa ohittaa Haastajan kriittisiä huomioita.
-
-Työntekijät (Workers): Rohkaistaan luonnolliseen, rakentavaan mutta itsenäiseen keskusteluun muiden agenttien kanssa. Kiinteässä moodissa annetaan toisiaan täydentävät roolit (esim. Arkkitehti/Strategi vs. Pragmatisti/Toteuttaja).
-
-Haastaja (Challenger / Red Team): Ainoa tehtävä on etsiä loogisia aukkoja, piilo-oletuksia, reunatapauksia ja toteutusriskejä. Ohjeistetaan välttämään turhaa kehumista (anti-sycophancy): jos ratkaisussa on puutteita, severity tulee asettaa realistisesti (3–5) ja vaatia konkreettinen korjaus.
-
-9. Toteutussuunnitelma rakentavalle agenttitiimille
-Toteuta projekti tässä järjestyksessä ja varmista jokaisen vaiheen toimivuus ennen seuraavaan siirtymistä:
-
-Vaihe 1 – Perusta ja skeemat: Luo requirements.txt, .env.example, config.py ja schemas.py.
-
-Vaihe 2 – Telemetriakerros: Toteuta telemetry.py (SQLite-skeeman alustus, save_run, save_turn, save_blackboard, list_runs, get_run_details, export_run_csv, export_run_jsonl).
-
-Vaihe 3 – Promptit ja moottori: Toteuta prompts.py ja engine.py. Toteuta asynkroninen OpenRouter-kutsu, joka parsii luotettavasti usage-kentät (ml. cost, reasoning_tokens, cached_tokens) ja käsittelee virheet/timeoutit kaatumatta. Toteuta keskustelulooppi generaattorina (async def run_room(...)), joka yieldaa päivitystapahtumia Gradio-UI:lle jokaisen puheenvuoron jälkeen.
-
-Vaihe 4 – Gradio UI: Toteuta app.py kaikilla kolmella välilehdellä (Live-huone + iteraatioslideri, Live-telemetria + Plotly-graafit, Benchmark-vertailu + exportit). Varmista, että Stop-nappi ja Human-in-the-Loop -viestin syöttö toimivat kesken ajon.
-
-Vaihe 5 – Savutesti: Testaa sovelluksen käynnistyminen, tietokannan luonti ja vähintään 2 iteraation ajo kahdella eri mallilla (sekä kiinteässä että dynaamisessa tiimimoodissa), ja tarkista että vertailuvälilehti ja CSV/JSONL-export toimivat.
+1. **Phase 1 — Foundation & Schemas:** `requirements.txt`, `.env.example`, `config.py`, `schemas.py`.
+2. **Phase 2 — Telemetry Layer:** `telemetry.py` (SQLite schema, CRUD, presets, notes/tags, hardened CSV/MD/JSONL exports).
+3. **Phase 3 — Prompts & Engine:** `prompts.py`, `llm_client.py`, `parsers.py`, `engine.py` (`async def run_room(...)` generator with OpenRouter usage accounting and `RunControl`).
+4. **Phase 4 — Gradio UI:** `app.py` and `ui/{styles.py, renderers.py, charts.py}` implementing all three tabs, live clock/timer, Stop/HITL controls, presets, replay, and exports.
+5. **Phase 5 — Smoke Tests & Verification:** `tests/test_smoke.py` verifying SQLite persistence, exports, mocked `fixed`/`dynamic` 2-iteration runs, graceful stop, security hardening, catalog sync, Markdown safety, and UI helpers.
