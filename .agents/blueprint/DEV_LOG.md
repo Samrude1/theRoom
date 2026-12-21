@@ -98,3 +98,18 @@ Chronological record of architectural decisions, completed sprints, and developm
   - `agent_room/ui/charts.py`: Decomposed `build_comparison_outputs()` into `_summarize_run_for_compare()`, `_score_comparison_rows()`, and `_style_comparison_figure()`.
   - Re-verified `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **13 passed** in `8.10s` (0 warnings).
   - Updated `.agents/blueprint/ARCHITECTURE.md` to include `ui/tabs.py`.
+
+---
+
+### 2026-12-21 — Audit Fixes, P1 Reliability & P2 Logic (`4977145`, `ae03c38`, `771c77a`)
+- **Audit & CI (`4977145`)**:
+  - Pinned `httpx>=0.27.0` in `agent_room/requirements.txt`, synced `ARCHITECTURE.md`, narrowed `except Exception:` in `parsers.py`, and created `.github/workflows/ci.yml`.
+- **P1 Reliability & Benchmark Validity (`ae03c38`)**:
+  - Added retry with exponential backoff + jitter, empty-completion error detection, optional `max_output_tokens`, `parse_ok` flags, and persisted `parse_failures` (SQLite migration + MD report warning + Blackboard preservation).
+  - Added `agent_room/tests/test_p1_reliability.py` (5 tests).
+- **P2 Logic, Metrics & Cleanups (`771c77a`)**:
+  - Added configurable `early_stop_max_severity=2` (requiring empty `open_issues`), capped `estimated_final_cost_usd` at `max_budget_usd` (`Est. max` KPI label), added `MAX_CONTEXT_CHARS_PER_TURN = 6000` truncation and `MAX_BLACKBOARD_ITEMS = 12` prompt cap, replaced magic `999` with `_ERROR_TURN_INDEX`, and backed `RunControl.stop_requested` with `threading.Event`.
+  - Added `agent_room/tests/test_p2_logic.py` (4 tests). Total suite: **22 passed** (0 warnings).
+- **UI Selector Polish & Future Roadmap**:
+  - Cleared pre-filled stale model IDs from Tab 1 dropdowns (`ui/tabs.py`), added required-model validation in `handle_start()`, and fixed leftover `DEFAULT_*_MODEL` `NameError` references in `app.py`.
+  - Added **Role-Free Discussion Room (Peer Personas Mode)** to `docs/specs.md` §10, `PROJECT_STATUS.md`, and `SESSION_STATE.md`.

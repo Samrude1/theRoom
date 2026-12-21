@@ -276,6 +276,50 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 )
                 return
 
+            leader_id = (m_leader or "").strip()
+            worker_1_id = (m_w1 or "").strip()
+            worker_2_id = (m_w2 or "").strip()
+            challenger_id = (m_chal or "").strip()
+            missing_roles = [
+                label
+                for label, val in (
+                    ("Leader", leader_id),
+                    ("Worker 1", worker_1_id),
+                    ("Worker 2", worker_2_id),
+                    ("Challenger", challenger_id),
+                )
+                if not val
+            ]
+            if missing_roles:
+                yield (
+                    render_run_header(None),
+                    render_status_banner(
+                        "Please select or paste a model ID for: "
+                        + ", ".join(missing_roles)
+                        + " (click Sync OpenRouter Models first).",
+                        state="error",
+                    ),
+                    render_turn_feed([], role_filter=active_filter or "all"),
+                    render_blackboard_markdown(None),
+                    render_blackboard_diff(None, None),
+                    gr.update(minimum=0, maximum=1, value=0),
+                    render_kpi_cards(None),
+                    build_tokens_chart([]),
+                    build_challenger_pulse_chart([]),
+                    build_agent_cost_chart([]),
+                    build_agent_latency_chart([]),
+                    build_agent_summary_table([]),
+                    build_iteration_summary_table([]),
+                    build_issue_tracker_table([]),
+                    [],
+                    {},
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(interactive=True, value="Start"),
+                )
+                return
+
             repeat_count = max(1, min(5, int(repeats or 1)))
             base_name = (name or "Untitled Benchmark Run").strip()
 
@@ -292,7 +336,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             active_step: dict[str, Any] | None = {
                 "active_agent": "System",
                 "active_role": "system",
-                "active_model": (m_leader or DEFAULT_LEADER_MODEL).strip(),
+                "active_model": leader_id,
                 "active_phase": "Starting session",
                 "active_label": "Processing",
                 "iteration": 0,
@@ -346,12 +390,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                         discussion_rounds_per_iteration=int(rounds_per_iter),
                         max_budget_usd=float(budget or 0.0),
                         early_stopping=bool(early_stop),
-                        leader_model=(m_leader or DEFAULT_LEADER_MODEL).strip(),
-                        worker_models=[
-                            (m_w1 or DEFAULT_WORKER_1_MODEL).strip(),
-                            (m_w2 or DEFAULT_WORKER_2_MODEL).strip(),
-                        ],
-                        challenger_model=(m_chal or DEFAULT_CHALLENGER_MODEL).strip(),
+                        leader_model=leader_id,
+                        worker_models=[worker_1_id, worker_2_id],
+                        challenger_model=challenger_id,
                     )
                     turns = []
                     bb_map = {}

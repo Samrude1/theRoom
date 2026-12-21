@@ -7,15 +7,10 @@ from typing import Any
 import gradio as gr
 
 from config import (
-    DEFAULT_CHALLENGER_MODEL,
     DEFAULT_DISCUSSION_ROUNDS,
-    DEFAULT_LEADER_MODEL,
     DEFAULT_MAX_BUDGET_USD,
     DEFAULT_MAX_ITERATIONS,
     DEFAULT_MAX_WORKERS,
-    DEFAULT_MODELS,
-    DEFAULT_WORKER_1_MODEL,
-    DEFAULT_WORKER_2_MODEL,
     MAX_DISCUSSION_ROUNDS,
     MAX_ITERATIONS_LIMIT,
     MAX_WORKERS_LIMIT,
@@ -105,7 +100,7 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                         value=DEFAULT_DISCUSSION_ROUNDS,
                     )
 
-                gr.Markdown("#### Model Selection (choose preset, sync live catalog, or paste any ID)")
+                gr.Markdown("#### Model Selection (sync live catalog or paste any OpenRouter model ID)")
                 with gr.Row():
                     model_filter = gr.Radio(
                         label="Catalog Filter",
@@ -120,30 +115,30 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                     )
                     sync_models_btn = gr.Button("Sync OpenRouter Models", size="sm", scale=1)
                 catalog_status = gr.Markdown(
-                    "_Using 4 preset models — click **Sync OpenRouter Models** to load the full catalog._"
+                    "_No models loaded yet — click **Sync OpenRouter Models** to load the live catalog, or paste any model ID._"
                 )
                 leader_model = gr.Dropdown(
                     label="Leader Model",
-                    choices=DEFAULT_MODELS,
-                    value=DEFAULT_LEADER_MODEL,
+                    choices=[],
+                    value=None,
                     allow_custom_value=True,
                 )
                 worker_1_model = gr.Dropdown(
                     label="Worker 1 Model",
-                    choices=DEFAULT_MODELS,
-                    value=DEFAULT_WORKER_1_MODEL,
+                    choices=[],
+                    value=None,
                     allow_custom_value=True,
                 )
                 worker_2_model = gr.Dropdown(
                     label="Worker 2 Model",
-                    choices=DEFAULT_MODELS,
-                    value=DEFAULT_WORKER_2_MODEL,
+                    choices=[],
+                    value=None,
                     allow_custom_value=True,
                 )
                 challenger_model = gr.Dropdown(
                     label="Challenger Model (System-Locked Red Team)",
-                    choices=DEFAULT_MODELS,
-                    value=DEFAULT_CHALLENGER_MODEL,
+                    choices=[],
+                    value=None,
                     allow_custom_value=True,
                 )
 

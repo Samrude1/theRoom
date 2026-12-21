@@ -228,3 +228,12 @@ The interface features a **Dark Lab / Light Theme** toggle, `Ctrl+Enter` / `Esc`
 3. **Phase 3 — Prompts & Engine:** `prompts.py`, `llm_client.py`, `parsers.py`, `engine.py` (`async def run_room(...)` generator with OpenRouter usage accounting and `RunControl`).
 4. **Phase 4 — Gradio UI:** `app.py` and `ui/{styles.py, renderers.py, charts.py}` implementing all three tabs, live clock/timer, Stop/HITL controls, presets, replay, and exports.
 5. **Phase 5 — Smoke Tests & Verification:** `tests/test_smoke.py` verifying SQLite persistence, exports, mocked `fixed`/`dynamic` 2-iteration runs, graceful stop, security hardening, catalog sync, Markdown safety, and UI helpers.
+
+---
+
+## 10. Planned Future Features
+
+### Role-Free Discussion Room (Peer Personas Mode)
+- **Concept:** A new **role-free room mode** where agents freely discuss any user-chosen topic — e.g., politics, philosophy, ethics, creative brainstorming, or open-ended problem solving.
+- **No Hierarchy:** No Leader, no Workers, and no enforced Red Team Challenger. Every participant is an equal peer with their own distinct **persona** (name, viewpoint/personality, and model ID).
+- **Shared Monitoring & Telemetry:** Reuses the exact same monitoring infrastructure — live discussion feed, sanitized Markdown rendering, elapsed timer, budget cap, HITL message injection, SQLite persistence, Tab 2 KPIs/charts/per-agent tables, Tab 3 Compare/Replay, and MD/CSV/JSONL exports.

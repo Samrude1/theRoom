@@ -5,28 +5,43 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-21T15:18+02:00`
-- **Branch / Latest Commit**: `main` (`d670027`, pushed to `origin/main`)
-- **Code Stability**: 🟢 Stable — **13/13** smoke tests passing (`pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`, 0 warnings), live OpenRouter runs & exports verified (`9327dccad590`, `60aea42702d0`).
+- **Timestamp**: `2026-12-21T15:55+02:00`
+- **Branch / Latest Commit**: `main` (`771c77a`, pushed to `origin/main`)
+- **Code Stability**: 🟢 Stable — **22/22** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean + GitHub Actions CI workflow live.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Clean Sanitized Markdown Rendering & Active Indicators**: Switched Live Discussion turns (`ui/renderers.py`) to `markdown-it-py` (`gfm-like`, `html=False`, images disabled) with heading/bold normalization, `show_progress="hidden"`, animated running-clock SVG, `Thinking...` / `Processing...` cards, and a live client-side `js_on_load` elapsed timer.
-- **Full UI Overhaul (`UI_IMPROVEMENTS.md` — 45 / 45 items)**:
-  - **P1/P2/P3 Live Room & Telemetry**: Sticky run header + budget bar, turn filter, Jump to latest, collapsible long turns, red error cards, Blackboard diff view, Config Presets (`presets` SQLite table), Repeat Runs (1–5), `Ctrl+Enter`/`Esc` shortcuts, Light Theme toggle, role-colored horizontal Cost & Latency charts, Per-Agent/Per-Iteration/Challenger Issue Tracker tables.
-  - **Compare & Simplified 3-Step Export**: Weighted `Score` + `🏆 Winner` banner, Radar chart, `Cost / Sev ↓`, editable Run Notes & Tags, turn-by-turn Replay slider, simplified 3-step Export UI (`1. Choose Saved Run` → `2. Choose Format` → `Export` + collapsed **Export Options**), deterministic Markdown Report with TL;DR (`report.py`), and **EU/Finnish CSV (`; + ,`)** locale export.
-- **Documentation Standardized & Pushed**: Updated `README.md`, translated and standardized `docs/specs.md` to English, and pushed commits `a421123`, `eef826c`, `1c5e294`, and `d670027` to `origin/main`.
+- **Two-Pass `/optimize` Refactor (`4977145`)**:
+  - Split `agent_room/app.py` (`1,250 → 744` lines, **−40%**) into `ui/handlers.py` (`330` lines) and `ui/tabs.py` (`430` lines).
+  - Deduplicated `engine.py` iteration phases (`_execute_agent_call`, `_finalize_turn_event`) and `ui/charts.py` (`_build_agent_bar_chart`, decomposed `build_comparison_outputs`).
+- **`/audit` Remediation (`4977145`)**:
+  - Pinned `httpx>=0.27.0` in `agent_room/requirements.txt`, synced `ARCHITECTURE.md`, narrowed `except Exception:` blocks in `parsers.py`, and added `.github/workflows/ci.yml`.
+- **P1 Reliability & Benchmark Validity (`ae03c38`)**:
+  - Transient retry with exponential backoff + jitter and empty-completion handling in `llm_client.py`.
+  - Optional `max_output_tokens` on `RunConfig` / `call_openrouter`.
+  - Visible `parse_ok` flags and persisted `parse_failures` across `parsers.py`, `schemas.py`, `telemetry.py`, `engine.py`, and `report.py`; Blackboard preserved on synthesis fallback.
+  - Added `agent_room/tests/test_p1_reliability.py` (5 tests).
+- **P2 Logic, Metrics & Cleanups (`771c77a`)**:
+  - Configurable `early_stop_max_severity` (default `2`, requires empty `open_issues`).
+  - `_SummaryTracker` caps `estimated_final_cost_usd` at `max_budget_usd` and labels KPI as `Est. max`.
+  - Context truncation (`MAX_CONTEXT_CHARS_PER_TURN = 6000`) and Blackboard list consolidation cap (`MAX_BLACKBOARD_ITEMS = 12`).
+  - Named `_ERROR_TURN_INDEX` constant and `RunControl` backed by `threading.Event`.
+  - Added `agent_room/tests/test_p2_logic.py` (4 tests).
+- **Empty Model Selectors & Roadmap Update**:
+  - Removed pre-filled stale model IDs from Tab 1 dropdowns (`ui/tabs.py`), added missing-role validation in `handle_start`, and fixed leftover `DEFAULT_*_MODEL` `NameError` references in `app.py`.
+  - Documented the upcoming **Role-Free Discussion Room (Peer Personas Mode)** in `docs/specs.md` §10, `PROJECT_STATUS.md`, and `SESSION_STATE.md`.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Restart `python agent_room/app.py` (if not already restarted) and run any new multi-model benchmark experiments using **Config Presets**, **Repeat Runs**, **Replay Mode**, and the simplified **Export Run Data** flow.
-- **Target Files**: `agent_room/app.py`, `agent_room/telemetry.py`, `agent_room/report.py`
+- **Next Task**: Build the **Role-Free Discussion Room (Peer Personas Mode)** — no Leader/Workers/fixed Challenger, equal peer agents with custom personas discussing any chosen topic (politics, philosophy, problem solving) with the same monitoring, telemetry, replay, and export system. (Also optionally validate P1/P2 in a live cheap run or finish P3 doc/hygiene items from `docs/IMPROVEMENT_PLAN.md`.)
+- **Target Files**: `docs/specs.md`, `agent_room/schemas.py`, `agent_room/prompts.py`, `agent_room/engine.py`, `agent_room/ui/tabs.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `.agents/blueprint/UI_IMPROVEMENTS.md`
-3. `agent_room/app.py`
+2. `docs/IMPROVEMENT_PLAN.md`
+3. `agent_room/engine.py`
+4. `agent_room/llm_client.py`
