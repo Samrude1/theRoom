@@ -446,6 +446,7 @@ class TelemetryStore:
         run_id: str,
         include_text: bool = False,
         include_reasoning: bool = False,
+        eu_locale: bool = False,
     ) -> str:
         """Export tabular turn telemetry to CSV with rounded numbers and optional text."""
         out_path = self._safe_export_path(run_id, "csv")
@@ -459,9 +460,20 @@ class TelemetryStore:
         if include_reasoning:
             columns.extend(_CSV_REASONING_COLUMNS)
 
+        def _fmt(val: float, decimals: int) -> Any:
+            rounded = round(val, decimals)
+            if eu_locale:
+                return f"{rounded:.{decimals}f}".replace(".", ",")
+            return rounded
+
         cum_cost = 0.0
         with out_path.open("w", encoding="utf-8-sig", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
+            writer = csv.DictWriter(
+                fh,
+                fieldnames=columns,
+                extrasaction="ignore",
+                delimiter=";" if eu_locale else ",",
+            )
             writer.writeheader()
             for turn in details["turns"]:
                 cost = float(turn.get("cost_usd") or 0.0)
@@ -472,11 +484,11 @@ class TelemetryStore:
                 row_data: dict[str, Any] = {
                     **turn,
                     "model_short": model_id.split("/", 1)[-1] if model_id else "",
-                    "cost_usd": round(cost, 6),
-                    "cum_cost_usd": round(cum_cost, 6),
-                    "latency_s": round(latency_ms / 1000.0, 2),
-                    "latency_ms": round(latency_ms, 1),
-                    "tokens_per_sec": round(tps, 1),
+                    "cost_usd": _fmt(cost, 6),
+                    "cum_cost_usd": _fmt(cum_cost, 6),
+                    "latency_s": _fmt(latency_ms / 1000.0, 2),
+                    "latency_ms": _fmt(latency_ms, 1),
+                    "tokens_per_sec": _fmt(tps, 1),
                     "raw_output": _clean_export_text(turn.get("raw_output")),
                 }
                 sanitized_row = {col: _sanitize_csv_cell(row_data.get(col)) for col in columns}
@@ -543,6 +555,7 @@ def export_run_csv(
     run_id: str,
     include_text: bool = False,
     include_reasoning: bool = False,
+    eu_locale: bool = False,
     db_path: Path | str = DB_PATH,
     exports_dir: Path | str = EXPORTS_DIR,
 ) -> str:
@@ -550,4 +563,5 @@ def export_run_csv(
         run_id,
         include_text=include_text,
         include_reasoning=include_reasoning,
+        eu_locale=eu_locale,
     )

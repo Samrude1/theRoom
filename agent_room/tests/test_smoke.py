@@ -198,6 +198,12 @@ def test_telemetry_store_crud_and_exports(tmp_path: Path) -> None:
     assert "cum_cost_usd" in rows_text[0]
     assert rows_text[0]["model_short"] == "deepseek-chat"
 
+    eu_csv_path = Path(store.export_run_csv("run001", eu_locale=True))
+    with eu_csv_path.open("r", encoding="utf-8-sig") as fh:
+        eu_rows = list(csv.DictReader(fh, delimiter=";"))
+    assert eu_rows[0]["cost_usd"] == "0,002500"
+    assert eu_rows[0]["latency_s"] == "0,42"
+
 
 @pytest.mark.asyncio
 async def test_run_room_fixed_and_dynamic_two_iterations(tmp_path: Path) -> None:

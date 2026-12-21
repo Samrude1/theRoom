@@ -424,6 +424,11 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                         value=False,
                         scale=1,
                     )
+                    export_eu_csv = gr.Checkbox(
+                        label="EU/Finnish CSV (; + ,)",
+                        value=False,
+                        scale=1,
+                    )
                     export_md_btn = gr.Button("Export Report (MD)", variant="primary", scale=1)
                     export_csv_btn = gr.Button("Export CSV", scale=1)
                     export_jsonl_btn = gr.Button("Export JSONL", scale=1)
@@ -847,6 +852,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             fmt: str,
             include_text: bool = False,
             include_reasoning: bool = False,
+            eu_locale: bool = False,
         ) -> tuple[str | None, str]:
             if not run_id:
                 return None, "_Select a run to export._"
@@ -856,6 +862,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                         run_id,
                         include_text=include_text,
                         include_reasoning=include_reasoning,
+                        eu_locale=eu_locale,
                     )
                 elif fmt == "md":
                     path = store.export_run_markdown(run_id, include_transcript=include_text)
@@ -1135,8 +1142,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             outputs=[replay_feed],
         )
         export_csv_btn.click(
-            fn=lambda rid, inc, reas: handle_export(rid, "csv", bool(inc), bool(reas)),
-            inputs=[export_run_selector, export_include_text, export_include_reasoning],
+            fn=lambda rid, inc, reas, eu: handle_export(rid, "csv", bool(inc), bool(reas), bool(eu)),
+            inputs=[export_run_selector, export_include_text, export_include_reasoning, export_eu_csv],
             outputs=[export_file, export_status],
         )
         export_md_btn.click(
