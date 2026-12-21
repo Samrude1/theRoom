@@ -19,15 +19,23 @@ import gradio as gr
 
 from config import APP_TITLE
 from engine import RunControl, run_room
+from peer_engine import run_peer_room
 from ui.handlers import (
     build_store_handlers,
-    handle_filter_models,
+    handle_filter_models_all,
     handle_filter_turns,
-    handle_sync_models,
+    handle_sync_models_all,
     handle_timeline,
 )
 from ui.tabs import build_compare_tab, build_live_room_tab, build_telemetry_tab
-from schemas import BlackboardState, RunConfig, RunSummary, TurnRecord
+from schemas import (
+    BlackboardState,
+    PeerAgentConfig,
+    PeerRunConfig,
+    RunConfig,
+    RunSummary,
+    TurnRecord,
+)
 from telemetry import TelemetryStore
 from ui import (
     CUSTOM_CSS,
@@ -43,6 +51,7 @@ from ui import (
     render_blackboard_diff,
     render_blackboard_markdown,
     render_kpi_cards,
+    render_peer_summary_markdown,
     render_run_header,
     render_status_banner,
     render_turn_feed,
@@ -167,6 +176,24 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         run_name = t1["run_name"]
         problem_statement = t1["problem_statement"]
         success_criteria = t1["success_criteria"]
+        room_mode = t1["room_mode"]
+        team_config_group = t1["team_config_group"]
+        team_models_group = t1["team_models_group"]
+        peer_config_group = t1["peer_config_group"]
+        peer_1_name = t1["peer_1_name"]
+        peer_1_perspective = t1["peer_1_perspective"]
+        peer_1_model = t1["peer_1_model"]
+        peer_2_name = t1["peer_2_name"]
+        peer_2_perspective = t1["peer_2_perspective"]
+        peer_2_model = t1["peer_2_model"]
+        peer_3_name = t1["peer_3_name"]
+        peer_3_perspective = t1["peer_3_perspective"]
+        peer_3_model = t1["peer_3_model"]
+        peer_summarizer_model = t1["peer_summarizer_model"]
+        peer_rounds = t1["peer_rounds"]
+        peer_seed = t1["peer_seed"]
+        peer_attribution_check = t1["peer_attribution_check"]
+        peer_summary_view = t1["peer_summary_view"]
         team_mode = t1["team_mode"]
         max_workers = t1["max_workers"]
         discussion_rounds = t1["discussion_rounds"]
@@ -548,60 +575,257 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         handle_load_run_notes = handlers["handle_load_run_notes"]
         handle_save_run_notes = handlers["handle_save_run_notes"]
 
-        sync_models_btn.click(
-            fn=handle_sync_models,
-            inputs=[
-                model_filter,
-                leader_model,
-                worker_1_model,
-                worker_2_model,
-                challenger_model,
-                model_search,
-            ],
-            outputs=[
-                leader_model,
-                worker_1_model,
-                worker_2_model,
-                challenger_model,
-                catalog_state,
-                catalog_status,
-            ],
+        def handle_room_mode_change(selected_mode: str) -> tuple[Any, Any, Any]:
+            is_peer = selected_mode == "peer"
+            return (
+                gr.update(visible=not is_peer),
+                gr.update(visible=not is_peer),
+                gr.update(visible=is_peer),
+            )
+
+        async def handle_start_dispatch(
+            selected_room_mode: str,
+            session_id: str,
+            name: str,
+            problem: str,
+            criteria: str,
+            mode: str,
+            workers_cap: int,
+            rounds_per_iter: int,
+            m_leader: str,
+            m_w1: str,
+            m_w2: str,
+            m_chal: str,
+            iters: int,
+            budget: float,
+            repeats: int,
+            early_stop: bool,
+            active_filter: str,
+            p1_name: str,
+            p1_persp: str,
+            p1_model: str,
+            p2_name: str,
+            p2_persp: str,
+            p2_model: str,
+            p3_name: str,
+            p3_persp: str,
+            p3_model: str,
+            p_sum_model: str,
+            p_rounds: int,
+            p_seed_raw: str,
+            p_attr_check: bool,
+        ) -> AsyncGenerator[tuple[Any, ...], None]:
+            if selected_room_mode != "peer":
+                async for out in handle_start(
+                    session_id,
+                    name,
+                    problem,
+                    criteria,
+                    mode,
+                    workers_cap,
+                    rounds_per_iter,
+                    m_leader,
+                    m_w1,
+                    m_w2,
+                    m_chal,
+                    iters,
+                    budget,
+                    repeats,
+                    early_stop,
+                    active_filter,
+                ):
+                    yield (*out, gr.update())
+                return
+
+            topic_text = (problem or "").strip()
+            p1_mid = (p1_model or "").strip()
+            p2_mid = (p2_model or "").strip()
+            p3_mid = (p3_model or "").strip()
+            sum_mid = (p_sum_model or "").strip()
+            missing: list[str] = []
+            if not topic_text:
+                missing.append("Topic (Problem Statement)")
+            if not p1_mid:
+                missing.append("Peer 1 Model")
+            if not p2_mid:
+                missing.append("Peer 2 Model")
+            if not sum_mid:
+                missing.append("Neutral Summarizer Model")
+            if missing:
+                yield (
+                    render_run_header(None),
+                    render_status_banner(
+                        "Peer Discussion requires: " + ", ".join(missing) + ".",
+                        state="error",
+                    ),
+                    render_turn_feed([], role_filter=active_filter or "all"),
+                    render_blackboard_markdown(None),
+                    render_blackboard_diff(None, None),
+                    gr.update(minimum=0, maximum=1, value=0),
+                    render_kpi_cards(None),
+                    build_tokens_chart([]),
+                    build_challenger_pulse_chart([]),
+                    build_agent_cost_chart([]),
+                    build_agent_latency_chart([]),
+                    build_agent_summary_table([]),
+                    build_iteration_summary_table([]),
+                    build_issue_tracker_table([]),
+                    [],
+                    {},
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(interactive=True, value="Start"),
+                    render_peer_summary_markdown(None),
+                )
+                return
+
+            parsed_seed: int | None = None
+            if (p_seed_raw or "").strip():
+                try:
+                    parsed_seed = int(p_seed_raw.strip())
+                except ValueError:
+                    parsed_seed = None
+
+            peers = [
+                PeerAgentConfig(
+                    name=(p1_name or "Thinker A").strip() or "Thinker A",
+                    model_id=p1_mid,
+                    perspective=(p1_persp or "").strip(),
+                ),
+                PeerAgentConfig(
+                    name=(p2_name or "Thinker B").strip() or "Thinker B",
+                    model_id=p2_mid,
+                    perspective=(p2_persp or "").strip(),
+                ),
+            ]
+            if p3_mid:
+                peers.append(
+                    PeerAgentConfig(
+                        name=(p3_name or "Thinker C").strip() or "Thinker C",
+                        model_id=p3_mid,
+                        perspective=(p3_persp or "").strip(),
+                    )
+                )
+
+            cfg = PeerRunConfig(
+                name=(name or "Untitled Peer Discussion").strip(),
+                topic=topic_text,
+                context=(criteria or "").strip(),
+                peers=peers,
+                num_rounds=int(p_rounds or 5),
+                random_seed=parsed_seed,
+                summarizer_model_id=sum_mid,
+                enable_attribution_check=bool(p_attr_check),
+                max_budget_usd=float(budget or 0.0),
+            )
+            control = RunControl()
+            _register_control(session_id, control)
+            turns: list[TurnRecord] = []
+            run_start_ts = time.monotonic()
+            role_filter = active_filter or "all"
+            summary_md = ""
+            attributions: list[dict[str, Any]] = []
+            active_step: dict[str, Any] | None = None
+
+            try:
+                async for event in run_peer_room(cfg, control, store=store):
+                    if event.turn is not None:
+                        turns.append(event.turn)
+                    if event.event_type == "status" and event.meta.get("active_agent"):
+                        active_step = dict(event.meta)
+                    elif event.event_type in {"turn", "run_finished"}:
+                        active_step = None
+                    if event.meta.get("peer_summary_md"):
+                        summary_md = str(event.meta["peer_summary_md"])
+                    if event.meta.get("attributions") is not None:
+                        attributions = list(event.meta["attributions"])
+
+                    is_done = event.event_type == "run_finished"
+                    state_str = event.summary.status if is_done else "running"
+                    choices_update = gr.update(choices=format_run_choices(store)) if is_done else gr.update()
+                    btn_update = (
+                        gr.update(interactive=True, value="Start")
+                        if is_done
+                        else gr.update(interactive=False, value="Processing...")
+                    )
+                    yield (
+                        render_run_header(
+                            event.summary,
+                            run_name=cfg.name,
+                            elapsed_s=time.monotonic() - run_start_ts,
+                            max_budget_usd=cfg.max_budget_usd,
+                        ),
+                        render_status_banner(
+                            event.message,
+                            state=state_str,
+                            active_step=active_step,
+                        ),
+                        render_turn_feed(turns, active_step=active_step, role_filter=role_filter),
+                        render_blackboard_markdown(None),
+                        render_blackboard_diff(None, None),
+                        gr.update(minimum=0, maximum=1, value=0),
+                        render_kpi_cards(event.summary),
+                        build_tokens_chart(turns),
+                        build_challenger_pulse_chart(turns),
+                        build_agent_cost_chart(turns),
+                        build_agent_latency_chart(turns),
+                        build_agent_summary_table(turns),
+                        build_iteration_summary_table(turns),
+                        build_issue_tracker_table([]),
+                        [t.model_dump() for t in turns],
+                        {},
+                        choices_update,
+                        choices_update,
+                        choices_update,
+                        btn_update,
+                        render_peer_summary_markdown(summary_md, attributions),
+                    )
+            finally:
+                _clear_control(session_id, control)
+
+        room_mode.change(
+            fn=handle_room_mode_change,
+            inputs=[room_mode],
+            outputs=[team_config_group, team_models_group, peer_config_group],
         )
-        _filter_inputs = [
-            model_filter,
-            catalog_state,
+
+        _all_model_dropdowns = [
             leader_model,
             worker_1_model,
             worker_2_model,
             challenger_model,
-            model_search,
+            peer_1_model,
+            peer_2_model,
+            peer_3_model,
+            peer_summarizer_model,
         ]
-        _filter_outputs = [
-            leader_model,
-            worker_1_model,
-            worker_2_model,
-            challenger_model,
-            catalog_state,
-            catalog_status,
-        ]
+        _filter_outputs = [*_all_model_dropdowns, catalog_state, catalog_status]
+        sync_models_btn.click(
+            fn=handle_sync_models_all,
+            inputs=[model_filter, model_search, *_all_model_dropdowns],
+            outputs=_filter_outputs,
+        )
+        _filter_inputs = [model_filter, catalog_state, model_search, *_all_model_dropdowns]
         model_filter.change(
-            fn=handle_filter_models,
+            fn=handle_filter_models_all,
             inputs=_filter_inputs,
             outputs=_filter_outputs,
         )
         model_search.submit(
-            fn=handle_filter_models,
+            fn=handle_filter_models_all,
             inputs=_filter_inputs,
             outputs=_filter_outputs,
         )
         model_search.change(
-            fn=handle_filter_models,
+            fn=handle_filter_models_all,
             inputs=_filter_inputs,
             outputs=_filter_outputs,
         )
         start_btn.click(
-            fn=handle_start,
+            fn=handle_start_dispatch,
             inputs=[
+                room_mode,
                 session_id_state,
                 run_name,
                 problem_statement,
@@ -618,6 +842,19 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 repeat_runs,
                 early_stopping,
                 turn_filter,
+                peer_1_name,
+                peer_1_perspective,
+                peer_1_model,
+                peer_2_name,
+                peer_2_perspective,
+                peer_2_model,
+                peer_3_name,
+                peer_3_perspective,
+                peer_3_model,
+                peer_summarizer_model,
+                peer_rounds,
+                peer_seed,
+                peer_attribution_check,
             ],
             outputs=[
                 sticky_header,
@@ -640,6 +877,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 export_run_selector,
                 replay_run_selector,
                 start_btn,
+                peer_summary_view,
             ],
             show_progress="hidden",
         )

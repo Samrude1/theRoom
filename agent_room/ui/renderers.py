@@ -242,6 +242,15 @@ def render_turn_feed(
             f'<span class="ar-chip">{html.escape(turn.model_id)}</span>',
             f'<span class="ar-chip">Iter {turn.iteration}</span>',
         ]
+        if turn.phase:
+            phase_labels = {
+                "blind_opening": "Blind Opening",
+                "round_robin": f"Round {turn.iteration} [Order {(turn.round_order_index or 0) + 1}]",
+                "summary": "Neutral Summary",
+                "attribution_check": "Attribution Check",
+            }
+            p_label = phase_labels.get(turn.phase, turn.phase)
+            meta_bits.append(f'<span class="ar-chip">{html.escape(p_label)}</span>')
         if turn.cost_usd > 0 or turn.latency_ms > 0:
             meta_bits.append(f'<span class="ar-chip">${turn.cost_usd:.5f}</span>')
             meta_bits.append(f'<span class="ar-chip">{turn.latency_ms:.0f} ms</span>')
@@ -457,6 +466,29 @@ def render_winner_banner(
         f'Avg Speed: {winner["tps"]:.1f} tok/s)</span>'
         "</div>"
     )
+
+
+def render_peer_summary_markdown(
+    summary_md: str | None,
+    attributions: list[dict[str, Any]] | None = None,
+) -> str:
+    """Render Peer Discussion neutral 5-section summary + optional attribution audit."""
+    if not (summary_md or "").strip():
+        return (
+            "_No Peer Discussion summary yet. Switch **Room Mode** to **Peer Discussion**, "
+            "configure 2–3 peers and a Summarizer model, and click **Start**._"
+        )
+    parts = [summary_md.strip()]
+    if attributions:
+        parts.append("\n---\n\n### Attribution Audit")
+        for attr in attributions:
+            name = str(attr.get("agent_name", "Peer"))
+            accurate = bool(attr.get("accurate", True))
+            note = str(attr.get("note") or "").strip()
+            badge = "✅ Accurate" if accurate else "⚠️ Flagged"
+            detail = f" — {note}" if note else ""
+            parts.append(f"- **{name}**: {badge}{detail}")
+    return "\n\n".join(parts)
 
 
 def render_blackboard_markdown(board: BlackboardState | dict[str, Any] | None) -> str:

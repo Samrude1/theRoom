@@ -25,8 +25,12 @@ from config import (
 )
 
 RoleType = Literal["leader", "worker", "challenger"]
-ExtendedRoleType = Literal["leader", "worker", "challenger", "human", "system", "error"]
+ExtendedRoleType = Literal[
+    "leader", "worker", "challenger", "peer", "summarizer", "human", "system", "error"
+]
 TeamMode = Literal["fixed", "dynamic"]
+RoomMode = Literal["team", "peer"]
+PeerPhase = Literal["blind_opening", "round_robin", "summary", "attribution_check"]
 VerdictType = Literal["REJECT", "REVISE", "APPROVE"]
 RunStatus = Literal["running", "completed", "stopped", "budget_reached", "error"]
 EventType = Literal[
@@ -150,6 +154,8 @@ class TurnRecord(BaseModel):
     tokens_per_sec: float = 0.0
     challenger_severity: int | None = None
     challenger_verdict: str | None = None
+    phase: str | None = None
+    round_order_index: int | None = None
 
 
 class RunSummary(BaseModel):
@@ -172,6 +178,41 @@ class RunSummary(BaseModel):
     latest_verdict: str | None = None
     estimated_final_cost_usd: float = 0.0
     parse_failures: int = 0
+
+
+class PeerAgentConfig(BaseModel):
+    """Configuration for one equal participant in Peer Discussion Room mode."""
+
+    name: str
+    model_id: str
+    perspective: str = ""
+    temperature: float = Field(default=DEFAULT_TEMPERATURE, ge=0.0, le=2.0)
+
+
+class PeerRunConfig(BaseModel):
+    """Full configuration for one Peer Discussion Room execution."""
+
+    run_id: str = Field(default_factory=new_id)
+    name: str = "Untitled Peer Discussion"
+    room_mode: Literal["peer"] = "peer"
+    topic: str
+    context: str = ""
+    peers: list[PeerAgentConfig] = Field(min_length=2, max_length=5)
+    num_rounds: int = Field(default=5, ge=2, le=50)
+    random_seed: int | None = None
+    summarizer_model_id: str
+    enable_attribution_check: bool = False
+    max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+
+
+class AttributionResult(BaseModel):
+    """Optional post-summary fidelity audit returned by one peer agent."""
+
+    agent_name: str
+    accurate: bool = True
+    note: str | None = None
+    parse_ok: bool = True
 
 
 class RoomEvent(BaseModel):

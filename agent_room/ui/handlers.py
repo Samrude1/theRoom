@@ -137,6 +137,67 @@ async def handle_filter_models(
     )
 
 
+async def handle_sync_models_all(
+    filter_mode: str,
+    search_query: str,
+    *current_values: str | None,
+) -> tuple[Any, ...]:
+    """Fetch live OpenRouter models and update an arbitrary list of role dropdowns."""
+    n = len(current_values)
+    try:
+        models = await fetch_openrouter_models()
+    except Exception as exc:
+        return (
+            *([gr.update()] * n),
+            gr.update(),
+            f"_Failed to sync OpenRouter models: {type(exc).__name__}: {exc}_",
+        )
+    if not models:
+        return (
+            *([gr.update()] * n),
+            [],
+            "_OpenRouter returned an empty model list._",
+        )
+    filtered = filter_models(models, mode=filter_mode, search_query=search_query)
+    choices = format_model_choices(filtered)
+    mode_label = _FILTER_LABELS.get(filter_mode, filter_mode)
+    query_note = f", search: `{search_query.strip()}`" if (search_query or "").strip() else ""
+    status_msg = (
+        f"Synced live catalog — Showing **{len(filtered)}** of **{len(models)}** chat models "
+        f"(filter: _{mode_label}_{query_note}; `:batch` & non-text models hidden)."
+    )
+    return (
+        *(dropdown_update_preserving_value(choices, val) for val in current_values),
+        [m.to_dict() for m in models],
+        status_msg,
+    )
+
+
+async def handle_filter_models_all(
+    filter_mode: str,
+    raw_catalog: list[dict[str, Any]] | None,
+    search_query: str,
+    *current_values: str | None,
+) -> tuple[Any, ...]:
+    """Filter cached OpenRouter models for an arbitrary list of role dropdowns."""
+    if not raw_catalog:
+        return await handle_sync_models_all(filter_mode, search_query, *current_values)
+    models = [OpenRouterModel.from_dict(item) for item in raw_catalog]
+    filtered = filter_models(models, mode=filter_mode, search_query=search_query)
+    choices = format_model_choices(filtered)
+    mode_label = _FILTER_LABELS.get(filter_mode, filter_mode)
+    query_note = f", search: `{search_query.strip()}`" if (search_query or "").strip() else ""
+    status_msg = (
+        f"Showing **{len(filtered)}** of **{len(models)}** chat models "
+        f"(filter: _{mode_label}_{query_note}; `:batch` & non-text models hidden)."
+    )
+    return (
+        *(dropdown_update_preserving_value(choices, val) for val in current_values),
+        [m.to_dict() for m in models],
+        status_msg,
+    )
+
+
 def handle_timeline(selected_iter: int, bb_dict: dict[str, Any]) -> tuple[str, str]:
     """Render Blackboard Markdown and diff view for the selected timeline iteration."""
     if not bb_dict:

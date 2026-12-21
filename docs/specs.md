@@ -237,3 +237,189 @@ The interface features a **Dark Lab / Light Theme** toggle, `Ctrl+Enter` / `Esc`
 - **Concept:** A new **role-free room mode** where agents freely discuss any user-chosen topic — e.g., politics, philosophy, ethics, creative brainstorming, or open-ended problem solving.
 - **No Hierarchy:** No Leader, no Workers, and no enforced Red Team Challenger. Every participant is an equal peer with their own distinct **persona** (name, viewpoint/personality, and model ID).
 - **Shared Monitoring & Telemetry:** Reuses the exact same monitoring infrastructure — live discussion feed, sanitized Markdown rendering, elapsed timer, budget cap, HITL message injection, SQLite persistence, Tab 2 KPIs/charts/per-agent tables, Tab 3 Compare/Replay, and MD/CSV/JSONL exports.
+
+
+///////////////////////////
+
+Markdown for free chatroom
+# Feature Specification: Peer Discussion Room (Agent Room Extension)
+
+## 1. Overview & Goals
+
+This specification adds a **Peer Discussion Room** (`room_mode = "peer"`) alongside the existing hierarchical Team Room (`room_mode = "team"` with Leader, Workers, Challenger, and Blackboard).
+
+In Peer Discussion Room mode, multiple equal AI agents discuss a shared topic or dilemma freely across `N` iterations (e.g., 5 rounds for initial testing) with **no Leader, no forced Challenger, and no requirement to reach consensus**. Agents are fully allowed to disagree all the way to the end. Once the final round completes, a **separate neutral Summarizer** ("scribe") reads the discussion and produces a structured summary preserving both agreements and disagreements.
+
+### Primary Goals
+1. **Unbiased peer dynamics:** Observe how different models (e.g., Qwen variants, Kimi variants, or any OpenRouter model ID) reason, interact, hold their ground, or shift stances when placed on equal footing.
+2. **Eliminate false consensus:** Avoid pressure toward sycophancy or watered-down compromises by separating discussion from summarization and removing voting/agreement loops.
+3. **Reusable telemetry & benchmarking:** Reuse the existing OpenRouter Usage Accounting, SQLite logging, and Gradio comparison tooling to track cost, token breakdown, latency, reasoning tokens, and position shifts across models.
+
+### Explicit Non-Goals (v1)
+* No Leader/orchestrator or dynamic team recruitment during Peer runs.
+* No `AGREE` / `AMEND` consensus voting or multi-round draft revision loop.
+* No Blackboard state mutations between rounds (optional Blackboard stays exclusive to Team mode).
+
+---
+
+## 2. Core Protocol & Turn-Taking Design
+
+To reduce common multi-agent failure modes—anchoring on the first speaker, recency/ordering bias, and premature agreement—Peer mode follows a strict 3-phase flow (plus 1 optional verification step):
+
+### Phase 1: Blind Opening (Round 1)
+* All participating agents receive the topic prompt (and optional context/constraints) **in parallel** (`asyncio.gather`) **without seeing any other agent's output**.
+* Responses are withheld until every participant finishes, then revealed together into the room transcript.
+* **Purpose:** Reduces anchoring on the first speaker and records each model's uninfluenced initial position for later shift comparison.
+
+### Phase 2: Randomized Round-Robin (Rounds 2 → N)
+* At the start of each round, the speaking order is **randomly shuffled** (optionally seeded with a stored `random_seed` for reproducible logging).
+* Every agent receives **exactly one turn per round** in the shuffled order.
+* Agents speak in free-form natural language and are encouraged to address other participants by name, challenge weak reasoning, update their view if convinced, or defend a dissenting stance.
+* All prior messages from Round 1 through the current turn are visible to the active speaker (within context limits; see Section 5).
+
+### Phase 3: Separate Neutral Summarizer (1 Call After Round N)
+* After Round `N` concludes, a **separate Summarizer** (not one of the discussion participants, using an independent system prompt—and optionally a distinct OpenRouter model) reviews the transcript.
+* The Summarizer writes in the **third person**, treating all agents symmetrically without picking a winner or inventing a false consensus.
+* The output **must follow the 5-section template** in Section 3.
+
+### Phase 4 (Optional Toggle): Attribution Check (`enable_attribution_check = false` by default)
+* A lightweight audit to detect whether the Summarizer distorted any agent's stance—**not** a consensus vote.
+* Each participant receives the generated summary and its own prior statements (and/or brief transcript excerpt), then returns structured JSON:
+  ```json
+  {
+    "accurate": true,
+    "note": null
+  }
+If accurate is false, note holds a concise 1–2 sentence correction clarifying what was misrepresented.
+
+In v1, these results are stored and displayed below the summary as an Attribution Audit section without triggering a rewrite loop.
+
+3. Final Summary Output Structure
+Free-form summarization prompts tend to smooth over sharp disagreements. The Summarizer prompt should enforce these exact 5 sections:
+
+Markdown
+## 1. Core of the Discussion
+Brief (2–3 sentence) overview of the topic and the main directions the conversation branched into.
+
+## 2. Shared Views
+Points where participants clearly aligned.
+(If there was no meaningful alignment, state explicitly: "No clear shared position.")
+
+## 3. Key Points of Disagreement
+Grouped by theme:
+- **[Theme]:** [Agent/Model X] argues ... vs. [Agent/Model Y] disagrees because ...
+
+## 4. Per-Agent Positions and Shifts
+- **[Agent A (model_id)]:** Initial stance (Round 1) → Final stance (Round N). Note whether the agent held firm, refined its position, or changed its mind (and what triggered the shift, if visible).
+- **[Agent B (model_id)]:** ...
+
+## 5. Open Questions & Edge Cases
+Important issues, trade-offs, or counterarguments raised during discussion that remained unresolved.
+4. Role & Prompting Principles (prompts.py)
+Blind Opening Prompt: Ask the agent for its clear, independent initial take on the topic. Do not mention other participants. Request concise, concrete reasoning.
+
+Round-Robin Peer Prompt: Identify the agent by name and list the other peers in the room. Instruct the agent to:
+
+Engage directly with specific claims made by other agents (by name).
+
+Avoid empty flattery or polite agreement purely for harmony (anti-sycophancy).
+
+Explicitly state if it still disagrees—or clearly explain why it changed its mind.
+
+Note that consensus is not required or rewarded.
+
+Neutral Summarizer Prompt: Explicitly instruct third-person neutral reporting, zero speculation beyond what agents actually wrote, symmetrical treatment of all models, and strict adherence to the 5-section format. Explicitly forbid phrasing such as "overall, the agents reached a compromise" unless the transcript truly supports it.
+
+Attribution Check Prompt (optional): Ask the agent strictly whether Section 3 and Section 4 accurately reflect its own stated position—explicitly instructing it to ignore whether it agrees with other agents' opinions.
+
+5. Context Management
+Short/standard benchmark runs (e.g., 3–10 rounds, 2–5 agents): Pass the full transcript from Round 1 through the current turn to Round-Robin agents and to the Summarizer so nuanced references and Round 1 vs. Round N shifts remain intact.
+
+Longer runs / safety guard: Add a configurable max_context_turns or sliding-window option (always keeping Pinned Topic + Round 1 Blind Openings + last K rounds visible) if token usage grows past a threshold.
+
+Keep max_budget_usd and stop_requested checks active before every call, consistent with Team mode.
+
+6. Data Model & Telemetry Integration
+Reuse the existing OpenRouter Usage Accounting fields (prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens, cost_usd, latency_ms, tokens_per_sec, reasoning_content) and SQLite storage (runs.db).
+
+Suggested Minimal Schema Additions
+runs table:
+
+Add room_mode ("team" | "peer", default "team").
+
+Store Peer-specific config in config_json (participant list, summarizer_model_id, num_rounds, random_seed, enable_attribution_check).
+
+Store round_orders_json (exact shuffled speaking order for each round 2..N).
+
+Add or store in a companion table peer_summaries: run_id, summary_md, attribution_json (nullable), summarizer_model_id, created_at.
+
+turns table:
+
+Reuse existing fields (run_id, iteration / round number, turn_index, agent_name, role, model_id, raw_output, reasoning_content, token/cost/latency metrics, input_messages_json).
+
+Add phase ("blind_opening" | "round_robin" | "summary" | "attribution_check", nullable for Team mode).
+
+Add round_order_index (integer position within that round's shuffled turn order).
+
+Support role values "peer" and "summarizer".
+
+Benchmark Metrics Enabled by Peer Mode
+Position Shift: Direct side-by-side comparison of each model's Round 1 Blind Opening vs. Round N final turn (plus Section 4 summary).
+
+Speaking Order Audit: Stored round_orders_json enables checking whether speaking order correlates with token length or later agreement.
+
+Model Cost / Verbosity Profile: Equal turn counts across all peers make token, reasoning, latency, and USD comparisons strictly apples-to-apples.
+
+Summarizer Fidelity (when attribution check is enabled): Count of accurate: false flags per Summarizer model.
+
+7. Gradio UI Additions (app.py)
+Tab 1 – Live Room:
+
+Add a Room Mode selector (Team Room vs. Peer Discussion).
+
+When Peer Discussion is selected, hide Team-only controls (Leader/Challenger locks, dynamic recruitment, Blackboard, Early Stopping) and show:
+
+Participant list (e.g., 2–5 configurable peer rows: Name, Model ID, optional brief Perspective/Note, Temperature).
+
+Rounds (N) selector (e.g., default 5).
+
+Random Seed (optional, blank = random; logged either way).
+
+Summarizer Model ID (editable dropdown/textbox).
+
+Enable Attribution Check checkbox (off by default).
+
+Live Feed: Label turns clearly with phase badges (Blind Opening, Round 2 [Order: 1/3], Summary), cost, token count, and collapsible <details> block for reasoning_content.
+
+Sub-tab: Replace the Blackboard sub-tab with Final Summary (plus optional Attribution Audit badges and a quick Round 1 vs. Round N viewer per agent).
+
+Tab 2 – Live Telemetry: Reuse existing KPI cards and Plotly charts (group naturally by peer name/model and include summarizer as its own row/bar).
+
+Tab 3 – Benchmark & Run Comparison: Allow filtering by room_mode and viewing final summaries side by side across runs with the same topic prompt. Keep CSV/JSONL export working with the added phase and round_order_index columns.
+
+8. Implementation Plan (Incremental)
+Schemas & DB migration (schemas.py, telemetry.py): Add room_mode, phase, round_order_index, PeerConfig / AttributionResult Pydantic models, and backward-compatible SQLite columns/peer_summaries table (ensure existing Team runs continue working).
+
+Prompts (prompts.py): Add Blind Opening, Round-Robin Peer, Neutral 5-Section Summarizer, and optional Attribution Check prompts.
+
+Engine (engine.py): Implement run_peer_room(...) as an async generator yielding live UI updates: parallel Round 1 → shuffled Round-Robin 2..N → single Summarizer call → optional parallel Attribution Check. Reuse the shared OpenRouter request/telemetry helper, budget check, and stop flag.
+
+UI (app.py): Add the Room Mode switch, Peer configuration panel, Final Summary / Round 1 vs. Round N view, and comparison filtering.
+
+Smoke Test: Run a 5-round test with 3 mixed lightweight models (e.g., two different model families plus a third) on a topic with genuine trade-offs. Verify:
+
+Round 1 calls executed blindly with zero peer leakage.
+
+Round 2–5 speaking orders shuffled and persisted.
+
+Summary preserves disagreements across all 5 sections.
+
+Attribution check flags/passes cleanly when toggled on.
+
+CSV/JSONL exports include the new metadata columns.
+
+
+<ElicitationsGroup message="Miten haluat täydentää tätä ennen kuin laitat raportin suunnittelupöydälle?">
+  <Elicitation label="Kirjoita valmiit EN system-promptit prompts.py-tiedostoon" query="Kirjoita valmiit englanninkieliset system-promptit Peer Discussion Room -tilaan (Blind Opening, Randomized Round-Robin, Neutral 5-Section Summarizer ja optional Attribution Check), jotka voi liittää suoraan prompts.py-tiedostoon."/>
+  <Elicitation label="Lisää tarkat Pydantic- ja SQLite-skeemat koodina" query="Laadi tarkat Python/Pydantic-skeemat ja SQLite-muutokset Peer Discussion Room -tilan liittämiseksi olemassa olevaan Agent Room -koodipohjaan rikkomatta Team Room -tilaa."/>
+</ElicitationsGroup>

@@ -5,43 +5,34 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-21T15:55+02:00`
-- **Branch / Latest Commit**: `main` (`771c77a`, pushed to `origin/main`)
-- **Code Stability**: 🟢 Stable — **22/22** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean + GitHub Actions CI workflow live.
+- **Timestamp**: `2026-12-21T19:16+02:00`
+- **Branch / Latest Commit**: `main` (pushed with Peer Discussion Room feature)
+- **Code Stability**: 🟢 Stable — **24/24** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean + GitHub Actions CI live.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Two-Pass `/optimize` Refactor (`4977145`)**:
-  - Split `agent_room/app.py` (`1,250 → 744` lines, **−40%**) into `ui/handlers.py` (`330` lines) and `ui/tabs.py` (`430` lines).
-  - Deduplicated `engine.py` iteration phases (`_execute_agent_call`, `_finalize_turn_event`) and `ui/charts.py` (`_build_agent_bar_chart`, decomposed `build_comparison_outputs`).
-- **`/audit` Remediation (`4977145`)**:
-  - Pinned `httpx>=0.27.0` in `agent_room/requirements.txt`, synced `ARCHITECTURE.md`, narrowed `except Exception:` blocks in `parsers.py`, and added `.github/workflows/ci.yml`.
-- **P1 Reliability & Benchmark Validity (`ae03c38`)**:
-  - Transient retry with exponential backoff + jitter and empty-completion handling in `llm_client.py`.
-  - Optional `max_output_tokens` on `RunConfig` / `call_openrouter`.
-  - Visible `parse_ok` flags and persisted `parse_failures` across `parsers.py`, `schemas.py`, `telemetry.py`, `engine.py`, and `report.py`; Blackboard preserved on synthesis fallback.
-  - Added `agent_room/tests/test_p1_reliability.py` (5 tests).
-- **P2 Logic, Metrics & Cleanups (`771c77a`)**:
-  - Configurable `early_stop_max_severity` (default `2`, requires empty `open_issues`).
-  - `_SummaryTracker` caps `estimated_final_cost_usd` at `max_budget_usd` and labels KPI as `Est. max`.
-  - Context truncation (`MAX_CONTEXT_CHARS_PER_TURN = 6000`) and Blackboard list consolidation cap (`MAX_BLACKBOARD_ITEMS = 12`).
-  - Named `_ERROR_TURN_INDEX` constant and `RunControl` backed by `threading.Event`.
-  - Added `agent_room/tests/test_p2_logic.py` (4 tests).
-- **Empty Model Selectors & Roadmap Update**:
-  - Removed pre-filled stale model IDs from Tab 1 dropdowns (`ui/tabs.py`), added missing-role validation in `handle_start`, and fixed leftover `DEFAULT_*_MODEL` `NameError` references in `app.py`.
-  - Documented the upcoming **Role-Free Discussion Room (Peer Personas Mode)** in `docs/specs.md` §10, `PROJECT_STATUS.md`, and `SESSION_STATE.md`.
+- **Two-Pass `/optimize` & `/audit` (`4977145`)**: Decomposed `app.py`, `engine.py`, `charts.py` into `ui/{tabs,handlers}.py`; pinned `httpx>=0.27.0`; narrowed `parsers.py` exceptions; added `.github/workflows/ci.yml`.
+- **P1 Reliability (`ae03c38`) & P2 Logic (`771c77a`)**: Retries with backoff + jitter, empty-completion error detection, optional `max_output_tokens`, `parse_ok`/`parse_failures`, configurable `early_stop_max_severity=2`, capped `Est. max` cost estimate, context truncation, `RunControl` `threading.Event`.
+- **Model Catalog & Markdown Parsing (`b3c92b8`, `e1703c3`, `de0eac8`, `e43a479`)**:
+  - Cleared pre-filled stale dropdown IDs + added missing-role validation in `handle_start()`.
+  - Filtered `:batch` & non-text models, added live **Search Models** box and `[CHAT]`/`[VISION]` badges.
+  - Switched **Leader Synthesis** and **Challenger** prompts/parsers from fragile JSON-wrapped Markdown to clean Markdown section headers (keeping JSON fallback).
+- **Peer Discussion Room (Full Feature — Phases 1–5)**:
+  - Added `PeerAgentConfig`, `PeerRunConfig`, `AttributionResult`, `phase`, `round_order_index` in `schemas.py` and additive SQLite migrations + `peer_summaries` table in `telemetry.py`.
+  - Created `agent_room/peer_prompts.py` (Blind Opening, Randomized Round-Robin, Neutral 5-Section Summarizer, Attribution Check) and `agent_room/peer_engine.py` (`run_peer_room`).
+  - Wired **Room Mode** toggle (`Team Room` vs. `Peer Discussion`), Peer persona config panel, phase badges, catalog sync across all 8 dropdowns, and **Peer Summary & Audit** sub-tab in `app.py`, `ui/{tabs,handlers,renderers}.py`.
+  - Added `agent_room/tests/test_peer_room.py` verifying zero Round 1 leakage, shuffled round orders, 5-section summary, Attribution Check flagging, and CSV export columns.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Build the **Role-Free Discussion Room (Peer Personas Mode)** — no Leader/Workers/fixed Challenger, equal peer agents with custom personas discussing any chosen topic (politics, philosophy, problem solving) with the same monitoring, telemetry, replay, and export system. (Also optionally validate P1/P2 in a live cheap run or finish P3 doc/hygiene items from `docs/IMPROVEMENT_PLAN.md`.)
-- **Target Files**: `docs/specs.md`, `agent_room/schemas.py`, `agent_room/prompts.py`, `agent_room/engine.py`, `agent_room/ui/tabs.py`
+- **Next Task**: Restart `python agent_room/app.py` and run one live cheap test in **Team Room** (confirming `Parse warnings` drops from `4 → 0`) and one in **Peer Discussion** (confirming blind openings, shuffled rounds, 5-section summary, and optional attribution check).
+- **Target Files**: `agent_room/app.py`, `agent_room/peer_engine.py`, `agent_room/peer_prompts.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `docs/IMPROVEMENT_PLAN.md`
-3. `agent_room/engine.py`
-4. `agent_room/llm_client.py`
+2. `agent_room/peer_engine.py`
+3. `agent_room/ui/tabs.py`

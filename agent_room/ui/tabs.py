@@ -31,6 +31,7 @@ from ui.renderers import (
     render_blackboard_diff,
     render_blackboard_markdown,
     render_kpi_cards,
+    render_peer_summary_markdown,
     render_status_banner,
     render_turn_feed,
     render_winner_banner,
@@ -76,29 +77,39 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                     placeholder="List concrete, verifiable requirements...",
                     value="Include algorithm choice, distributed state strategy, failure-mode fallback, and clear verification metrics.",
                 )
-                team_mode = gr.Radio(
-                    label="Team Mode",
+                room_mode = gr.Radio(
+                    label="Room Mode",
                     choices=[
-                        ("Fixed (Benchmark)", "fixed"),
-                        ("Dynamic (Leader Recruits)", "dynamic"),
+                        ("Team Room (Leader / Workers / Challenger)", "team"),
+                        ("Peer Discussion (Role-Free Personas)", "peer"),
                     ],
-                    value="fixed",
+                    value="team",
                 )
-                with gr.Row():
-                    max_workers = gr.Slider(
-                        label="Max Workers (Dynamic)",
-                        minimum=MIN_WORKERS_LIMIT,
-                        maximum=MAX_WORKERS_LIMIT,
-                        step=1,
-                        value=DEFAULT_MAX_WORKERS,
+                team_config_group = gr.Group(visible=True)
+                with team_config_group:
+                    team_mode = gr.Radio(
+                        label="Team Mode",
+                        choices=[
+                            ("Fixed (Benchmark)", "fixed"),
+                            ("Dynamic (Leader Recruits)", "dynamic"),
+                        ],
+                        value="fixed",
                     )
-                    discussion_rounds = gr.Slider(
-                        label="Discussion Rounds / Iter",
-                        minimum=1,
-                        maximum=MAX_DISCUSSION_ROUNDS,
-                        step=1,
-                        value=DEFAULT_DISCUSSION_ROUNDS,
-                    )
+                    with gr.Row():
+                        max_workers = gr.Slider(
+                            label="Max Workers (Dynamic)",
+                            minimum=MIN_WORKERS_LIMIT,
+                            maximum=MAX_WORKERS_LIMIT,
+                            step=1,
+                            value=DEFAULT_MAX_WORKERS,
+                        )
+                        discussion_rounds = gr.Slider(
+                            label="Discussion Rounds / Iter",
+                            minimum=1,
+                            maximum=MAX_DISCUSSION_ROUNDS,
+                            step=1,
+                            value=DEFAULT_DISCUSSION_ROUNDS,
+                        )
 
                 gr.Markdown("#### Model Selection (sync live catalog or paste any OpenRouter model ID)")
                 with gr.Row():
@@ -122,30 +133,99 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                 catalog_status = gr.Markdown(
                     "_No models loaded yet — click **Sync OpenRouter Models** to load the live catalog, or paste any model ID._"
                 )
-                leader_model = gr.Dropdown(
-                    label="Leader Model",
-                    choices=[],
-                    value=None,
-                    allow_custom_value=True,
-                )
-                worker_1_model = gr.Dropdown(
-                    label="Worker 1 Model",
-                    choices=[],
-                    value=None,
-                    allow_custom_value=True,
-                )
-                worker_2_model = gr.Dropdown(
-                    label="Worker 2 Model",
-                    choices=[],
-                    value=None,
-                    allow_custom_value=True,
-                )
-                challenger_model = gr.Dropdown(
-                    label="Challenger Model (System-Locked Red Team)",
-                    choices=[],
-                    value=None,
-                    allow_custom_value=True,
-                )
+                team_models_group = gr.Group(visible=True)
+                with team_models_group:
+                    leader_model = gr.Dropdown(
+                        label="Leader Model",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    worker_1_model = gr.Dropdown(
+                        label="Worker 1 Model",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    worker_2_model = gr.Dropdown(
+                        label="Worker 2 Model",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    challenger_model = gr.Dropdown(
+                        label="Challenger Model (System-Locked Red Team)",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+
+                peer_config_group = gr.Group(visible=False)
+                with peer_config_group:
+                    gr.Markdown("#### Peer Personas (2 required, 3rd optional)")
+                    with gr.Row():
+                        peer_1_name = gr.Textbox(label="Peer 1 Name", value="Thinker A", scale=1)
+                        peer_1_perspective = gr.Textbox(
+                            label="Perspective (optional)",
+                            placeholder="e.g., Pragmatic realist",
+                            scale=2,
+                        )
+                    peer_1_model = gr.Dropdown(
+                        label="Peer 1 Model",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    with gr.Row():
+                        peer_2_name = gr.Textbox(label="Peer 2 Name", value="Thinker B", scale=1)
+                        peer_2_perspective = gr.Textbox(
+                            label="Perspective (optional)",
+                            placeholder="e.g., Ethical skeptic",
+                            scale=2,
+                        )
+                    peer_2_model = gr.Dropdown(
+                        label="Peer 2 Model",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    with gr.Row():
+                        peer_3_name = gr.Textbox(label="Peer 3 Name (optional)", value="Thinker C", scale=1)
+                        peer_3_perspective = gr.Textbox(
+                            label="Perspective (optional)",
+                            placeholder="e.g., Systems optimist",
+                            scale=2,
+                        )
+                    peer_3_model = gr.Dropdown(
+                        label="Peer 3 Model (optional)",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    peer_summarizer_model = gr.Dropdown(
+                        label="Neutral Summarizer Model (runs once after final round)",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=True,
+                    )
+                    with gr.Row():
+                        peer_rounds = gr.Slider(
+                            label="Peer Rounds (Round 1 = Blind Opening)",
+                            minimum=2,
+                            maximum=20,
+                            step=1,
+                            value=5,
+                            scale=2,
+                        )
+                        peer_seed = gr.Textbox(
+                            label="Random Seed (optional)",
+                            placeholder="blank = random",
+                            scale=1,
+                        )
+                    peer_attribution_check = gr.Checkbox(
+                        label="Enable Attribution Check (peers verify neutral summary accuracy)",
+                        value=False,
+                    )
 
                 with gr.Row():
                     max_iterations = gr.Slider(
@@ -217,6 +297,10 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                             blackboard_diff = gr.Markdown(
                                 value=render_blackboard_diff(None, None)
                             )
+                    with gr.Tab("Peer Summary & Audit"):
+                        peer_summary_view = gr.Markdown(
+                            value=render_peer_summary_markdown(None)
+                        )
 
     return {
         "preset_dropdown": preset_dropdown,
@@ -228,6 +312,24 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
         "run_name": run_name,
         "problem_statement": problem_statement,
         "success_criteria": success_criteria,
+        "room_mode": room_mode,
+        "team_config_group": team_config_group,
+        "team_models_group": team_models_group,
+        "peer_config_group": peer_config_group,
+        "peer_1_name": peer_1_name,
+        "peer_1_perspective": peer_1_perspective,
+        "peer_1_model": peer_1_model,
+        "peer_2_name": peer_2_name,
+        "peer_2_perspective": peer_2_perspective,
+        "peer_2_model": peer_2_model,
+        "peer_3_name": peer_3_name,
+        "peer_3_perspective": peer_3_perspective,
+        "peer_3_model": peer_3_model,
+        "peer_summarizer_model": peer_summarizer_model,
+        "peer_rounds": peer_rounds,
+        "peer_seed": peer_seed,
+        "peer_attribution_check": peer_attribution_check,
+        "peer_summary_view": peer_summary_view,
         "team_mode": team_mode,
         "max_workers": max_workers,
         "discussion_rounds": discussion_rounds,

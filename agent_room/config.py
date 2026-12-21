@@ -66,6 +66,8 @@ ROLE_COLORS: dict[str, str] = {
     "leader": "#38bdf8",
     "worker": "#a78bfa",
     "challenger": "#fb7185",
+    "peer": "#2dd4bf",
+    "summarizer": "#34d399",
     "human": "#fbbf24",
     "system": "#64748b",
     "error": "#ef4444",

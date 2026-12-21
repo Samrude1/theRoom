@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from config import DB_PATH, EXPORTS_DIR
-from schemas import BlackboardState, RunConfig, TurnRecord, utc_now_iso
+from schemas import BlackboardState, PeerRunConfig, RunConfig, TurnRecord, utc_now_iso
 
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -93,6 +93,15 @@ CREATE TABLE IF NOT EXISTS blackboard_snapshots (
 
 CREATE INDEX IF NOT EXISTS idx_blackboard_run_iter
 ON blackboard_snapshots(run_id, iteration);
+
+CREATE TABLE IF NOT EXISTS peer_summaries (
+    run_id TEXT PRIMARY KEY,
+    summary_md TEXT NOT NULL,
+    attribution_json TEXT,
+    summarizer_model_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+);
 """
 
 _CSV_BASE_COLUMNS = [
@@ -100,6 +109,8 @@ _CSV_BASE_COLUMNS = [
     "timestamp",
     "iteration",
     "turn_index",
+    "phase",
+    "round_order_index",
     "agent_name",
     "role",
     "model_short",
@@ -153,6 +164,21 @@ class TelemetryStore:
                 conn.execute(
                     "ALTER TABLE runs ADD COLUMN parse_failures INTEGER NOT NULL DEFAULT 0"
                 )
+            if "room_mode" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN room_mode TEXT NOT NULL DEFAULT 'team'"
+                )
+            if "round_orders_json" not in existing_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN round_orders_json TEXT")
+
+            turn_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(turns)").fetchall()
+            }
+            if "phase" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN phase TEXT")
+            if "round_order_index" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN round_order_index INTEGER")
 
     def update_run_metadata(self, run_id: str, tags: str = "", notes: str = "") -> None:
         """Update editable tags and notes for a saved run."""
@@ -275,6 +301,87 @@ class TelemetryStore:
         with self._connect() as conn:
             conn.execute(sql, params)
 
+    def save_peer_run(self, config: PeerRunConfig, status: str = "running") -> None:
+        """Insert or replace a Peer Discussion Room run record."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO runs (
+                    run_id, created_at, name, problem_statement, success_criteria,
+                    team_mode, room_mode, max_iterations, max_budget_usd, config_json,
+                    status, total_cost_usd, total_tokens, completed_iterations, final_verdict
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    config.run_id,
+                    utc_now_iso(),
+                    config.name,
+                    config.topic,
+                    config.context,
+                    "peer",
+                    "peer",
+                    config.num_rounds,
+                    config.max_budget_usd,
+                    config.model_dump_json(),
+                    status,
+                    0.0,
+                    0,
+                    0,
+                    None,
+                ),
+            )
+
+    def update_peer_round_orders(self, run_id: str, round_orders: dict[str, list[str]]) -> None:
+        """Persist shuffled speaking orders for Peer Discussion rounds 2..N."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET round_orders_json = ? WHERE run_id = ?",
+                (json.dumps(round_orders, ensure_ascii=False), run_id),
+            )
+
+    def save_peer_summary(
+        self,
+        run_id: str,
+        summary_md: str,
+        summarizer_model_id: str,
+        attribution_results: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Persist the neutral 5-section Peer summary and optional attribution audit."""
+        attr_json = (
+            json.dumps(attribution_results, ensure_ascii=False)
+            if attribution_results is not None
+            else None
+        )
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO peer_summaries (
+                    run_id, summary_md, attribution_json, summarizer_model_id, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (run_id, summary_md, attr_json, summarizer_model_id, utc_now_iso()),
+            )
+
+    def get_peer_summary(self, run_id: str) -> dict[str, Any] | None:
+        """Return saved Peer summary record for a run, or None if absent."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM peer_summaries WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        raw_attr = data.get("attribution_json")
+        if raw_attr:
+            try:
+                data["attributions"] = json.loads(raw_attr)
+            except json.JSONDecodeError:
+                data["attributions"] = []
+        else:
+            data["attributions"] = []
+        return data
+
     def save_turn(
         self,
         turn: TurnRecord,
@@ -290,8 +397,8 @@ class TelemetryStore:
                     model_id, raw_output, reasoning_content, prompt_tokens,
                     completion_tokens, reasoning_tokens, cached_tokens, cost_usd,
                     latency_ms, tokens_per_sec, challenger_severity,
-                    challenger_verdict, input_messages_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    challenger_verdict, phase, round_order_index, input_messages_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn.id,
@@ -313,6 +420,8 @@ class TelemetryStore:
                     turn.tokens_per_sec,
                     turn.challenger_severity,
                     turn.challenger_verdict,
+                    turn.phase,
+                    turn.round_order_index,
                     input_messages_json,
                 ),
             )

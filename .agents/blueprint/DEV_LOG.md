@@ -113,3 +113,15 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **UI Selector Polish & Future Roadmap**:
   - Cleared pre-filled stale model IDs from Tab 1 dropdowns (`ui/tabs.py`), added required-model validation in `handle_start()`, and fixed leftover `DEFAULT_*_MODEL` `NameError` references in `app.py`.
   - Added **Role-Free Discussion Room (Peer Personas Mode)** to `docs/specs.md` §10, `PROJECT_STATUS.md`, and `SESSION_STATE.md`.
+
+---
+
+### 2026-12-21 — Catalog Filtering, Markdown Headers & Peer Discussion Room
+- **Catalog & Parsing (`e1703c3`, `de0eac8`, `e43a479`)**:
+  - Excluded `:batch` and non-text models in `model_catalog.py`, added **Search Models** textbox and `[CHAT]`/`[VISION]` badges.
+  - Switched Leader Synthesis and Challenger prompts/parsers to Markdown section headers (`## Summary` / `## Verdict` etc.) with backward-compatible JSON fallback.
+- **Peer Discussion Room (Phases 1–5)**:
+  - Added `PeerAgentConfig`, `PeerRunConfig`, `AttributionResult`, `phase`, `round_order_index` in `schemas.py` and additive SQLite migrations + `peer_summaries` table in `telemetry.py` (CSV/JSONL include `phase`, `round_order_index`).
+  - Added `agent_room/peer_prompts.py` and `agent_room/peer_engine.py` (parallel Blind Opening, seeded shuffled Round-Robin, separate Neutral 5-Section Summarizer, optional Attribution Check).
+  - Wired **Room Mode** toggle, Peer persona panel, phase badges, 8-dropdown catalog sync, and **Peer Summary & Audit** sub-tab in `app.py` and `ui/{tabs,handlers,renderers}.py`.
+  - Added `agent_room/tests/test_peer_room.py`. Total suite: **24 passed** in `9.41s` (0 warnings).

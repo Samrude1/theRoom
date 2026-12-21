@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from prompts import FIXED_WORKER_PROMPTS
 from schemas import (
+    AttributionResult,
     BlackboardState,
     ChallengerEvaluation,
     LeaderSynthesis,
@@ -318,5 +319,32 @@ def parse_leader_synthesis(
     return LeaderSynthesis(
         summary=_extract_fallback_summary(raw_output, iteration),
         blackboard=fallback_bb,
+        parse_ok=False,
+    )
+
+
+def parse_attribution_result(agent_name: str, raw_output: str) -> AttributionResult:
+    """Parse optional Peer attribution check JSON cleanly with a safe fallback."""
+    data = extract_json_object(raw_output)
+    if data is not None and "accurate" in data:
+        raw_acc = data.get("accurate")
+        if isinstance(raw_acc, bool):
+            accurate = raw_acc
+        elif isinstance(raw_acc, str):
+            accurate = raw_acc.strip().lower() in {"true", "yes", "1"}
+        else:
+            accurate = bool(raw_acc)
+        raw_note = data.get("note")
+        note = str(raw_note).strip() if raw_note not in (None, "", "null") else None
+        return AttributionResult(
+            agent_name=agent_name,
+            accurate=accurate,
+            note=note if not accurate or note else None,
+            parse_ok=True,
+        )
+    return AttributionResult(
+        agent_name=agent_name,
+        accurate=True,
+        note=(raw_output.strip()[:240] or "Attribution output could not be parsed."),
         parse_ok=False,
     )
