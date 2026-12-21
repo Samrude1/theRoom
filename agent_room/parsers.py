@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any
 
+from pydantic import ValidationError
+
 from prompts import FIXED_WORKER_PROMPTS
 from schemas import (
     BlackboardState,
@@ -15,6 +17,7 @@ from schemas import (
     RecruitmentPlan,
 )
 
+_PARSE_ERRORS = (ValidationError, ValueError, TypeError)
 _VALID_VERDICTS = {"REJECT", "REVISE", "APPROVE"}
 
 
@@ -62,7 +65,7 @@ def parse_recruitment_plan(raw_output: str, max_workers: int) -> RecruitmentPlan
             ]
             if filtered:
                 return RecruitmentPlan(workers=filtered[:max_workers])
-        except Exception:
+        except _PARSE_ERRORS:
             pass
 
     fallback_workers = [
@@ -92,7 +95,7 @@ def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
                 severity=severity,
                 verdict=verdict,  # type: ignore[arg-type]
             )
-        except Exception:
+        except _PARSE_ERRORS:
             pass
     return ChallengerEvaluation(
         critique=raw_output.strip() or "Challenger returned no structured critique.",
@@ -136,7 +139,7 @@ def parse_leader_synthesis(
                     or f"Completed synthesis for iteration {iteration}."
                 )
                 return LeaderSynthesis(summary=summary, blackboard=bb)
-        except Exception:
+        except _PARSE_ERRORS:
             pass
 
     fallback_bb = previous_board.model_copy(

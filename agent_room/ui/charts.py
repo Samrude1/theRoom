@@ -204,29 +204,34 @@ def _group_agent_metrics(turns: list[TurnRecord]) -> pd.DataFrame:
     return grouped
 
 
-def build_agent_cost_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Horizontal bar chart showing USD cost per agent, colored by role."""
+def _build_agent_bar_chart(
+    turns: list[TurnRecord],
+    *,
+    title: str,
+    x_col: str,
+    x_title: str,
+    extra_col: str,
+    hovertemplate: str,
+) -> go.Figure:
+    """Shared horizontal bar chart builder for per-agent metrics."""
     grouped = _group_agent_metrics(turns)
     if grouped.empty:
-        return empty_figure("Total Cost per Agent (USD)")
+        return empty_figure(title)
 
-    grouped = grouped.sort_values("cost_usd", ascending=True)
+    grouped = grouped.sort_values(x_col, ascending=True)
     fig = go.Figure(
         go.Bar(
-            x=grouped["cost_usd"],
+            x=grouped[x_col],
             y=grouped["agent_name"],
             orientation="h",
             marker_color=grouped["color"],
-            customdata=grouped[["model_id", "calls"]].values,
-            hovertemplate=(
-                "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
-                "Cost: $%{x:.4f}<br>Calls: %{customdata[1]}<extra></extra>"
-            ),
+            customdata=grouped[["model_id", extra_col]].values,
+            hovertemplate=hovertemplate,
         )
     )
     fig.update_layout(
-        title="Total Cost per Agent (USD)",
-        xaxis_title="USD",
+        title=title,
+        xaxis_title=x_title,
         yaxis_title="",
         xaxis={"gridcolor": "#1f2937"},
         yaxis={"gridcolor": "#1f2937"},
@@ -234,38 +239,36 @@ def build_agent_cost_chart(turns: list[TurnRecord]) -> go.Figure:
         **PLOTLY_LAYOUT_BASE,
     )
     return fig
+
+
+def build_agent_cost_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Horizontal bar chart showing USD cost per agent, colored by role."""
+    return _build_agent_bar_chart(
+        turns,
+        title="Total Cost per Agent (USD)",
+        x_col="cost_usd",
+        x_title="USD",
+        extra_col="calls",
+        hovertemplate=(
+            "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
+            "Cost: $%{x:.4f}<br>Calls: %{customdata[1]}<extra></extra>"
+        ),
+    )
 
 
 def build_agent_latency_chart(turns: list[TurnRecord]) -> go.Figure:
     """Horizontal bar chart showing average latency (seconds) per agent, colored by role."""
-    grouped = _group_agent_metrics(turns)
-    if grouped.empty:
-        return empty_figure("Avg Latency per Agent (s)")
-
-    grouped = grouped.sort_values("avg_latency_s", ascending=True)
-    fig = go.Figure(
-        go.Bar(
-            x=grouped["avg_latency_s"],
-            y=grouped["agent_name"],
-            orientation="h",
-            marker_color=grouped["color"],
-            customdata=grouped[["model_id", "avg_tps"]].values,
-            hovertemplate=(
-                "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
-                "Avg latency: %{x:.2f} s<br>Avg speed: %{customdata[1]:.1f} tok/s<extra></extra>"
-            ),
-        )
-    )
-    fig.update_layout(
+    return _build_agent_bar_chart(
+        turns,
         title="Avg Latency per Agent (s)",
-        xaxis_title="Seconds",
-        yaxis_title="",
-        xaxis={"gridcolor": "#1f2937"},
-        yaxis={"gridcolor": "#1f2937"},
-        showlegend=False,
-        **PLOTLY_LAYOUT_BASE,
+        x_col="avg_latency_s",
+        x_title="Seconds",
+        extra_col="avg_tps",
+        hovertemplate=(
+            "<b>%{y}</b><br>Model: %{customdata[0]}<br>"
+            "Avg latency: %{x:.2f} s<br>Avg speed: %{customdata[1]:.1f} tok/s<extra></extra>"
+        ),
     )
-    return fig
 
 
 def build_agent_cost_latency_chart(turns: list[TurnRecord]) -> go.Figure:
@@ -476,6 +479,111 @@ def _cumulative_costs_by_iteration(turns: list[dict[str, Any]]) -> tuple[list[in
     return xs, ys
 
 
+def _summarize_run_for_compare(
+    run_id: str,
+    run_row: dict[str, Any],
+    turns: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute a single comparison-table row dict for a saved run."""
+    speeds = [
+        float(t.get("tokens_per_sec", 0.0) or 0.0)
+        for t in turns
+        if (t.get("tokens_per_sec") or 0) > 0
+    ]
+    leader_m, workers_m, chal_m = _extract_role_models(run_row)
+    total_cost = float(run_row.get("total_cost_usd", 0.0))
+    total_tokens = int(run_row.get("total_tokens", 0))
+    avg_tps = round(sum(speeds) / len(speeds), 1) if speeds else 0.0
+    sev_vals = [
+        int(t["challenger_severity"])
+        for t in turns
+        if t.get("challenger_severity") is not None
+    ]
+    final_sev = sev_vals[-1] if sev_vals else 5
+    if len(sev_vals) >= 2 and sev_vals[0] > sev_vals[-1]:
+        cost_per_sev = f"${total_cost / (sev_vals[0] - sev_vals[-1]):.4f}"
+    else:
+        cost_per_sev = "—"
+    return {
+        "Run Name": run_row.get("name", run_id),
+        "Score": 0.0,
+        "Tags": run_row.get("tags") or "—",
+        "Leader": leader_m,
+        "Workers": workers_m,
+        "Challenger": chal_m,
+        "Mode": run_row.get("team_mode", "?"),
+        "Iters": f"{run_row.get('completed_iterations', 0)}/{run_row.get('max_iterations', 0)}",
+        "Cost ($)": round(total_cost, 4),
+        "Cost / Sev ↓": cost_per_sev,
+        "Tokens": total_tokens,
+        "Avg tok/s": avg_tps,
+        "Verdict": run_row.get("final_verdict") or "—",
+        "Status": run_row.get("status", "?"),
+        "_final_sev": final_sev,
+    }
+
+
+def _score_comparison_rows(rows_data: list[dict[str, Any]]) -> None:
+    """Populate weighted Score (0–100) and mark the winning run with a trophy."""
+    if not rows_data:
+        return
+    max_cost = max((r["Cost ($)"] for r in rows_data), default=0.0) or 1.0
+    max_tps = max((r["Avg tok/s"] for r in rows_data), default=0.0) or 1.0
+    for r in rows_data:
+        cost_score = (1.0 - (r["Cost ($)"] / max_cost) * 0.85) * 100.0
+        qual_score = ((6 - r["_final_sev"]) / 5.0) * 100.0
+        speed_score = (r["Avg tok/s"] / max_tps) * 100.0
+        r["Score"] = round(0.40 * cost_score + 0.35 * qual_score + 0.25 * speed_score, 1)
+    if len(rows_data) >= 2:
+        best_idx = max(range(len(rows_data)), key=lambda i: rows_data[i]["Score"])
+        rows_data[best_idx]["Run Name"] = f"🏆 {rows_data[best_idx]['Run Name']}"
+    for r in rows_data:
+        r.pop("_final_sev", None)
+
+
+def _style_comparison_figure(fig: go.Figure) -> None:
+    """Apply consistent dark-lab legend and axis styling to the comparison subplots."""
+    compare_layout = {
+        **PLOTLY_LAYOUT_BASE,
+        "margin": {"l": 48, "r": 24, "t": 44, "b": 72},
+        "legend": {
+            "orientation": "h",
+            "y": -0.22,
+            "x": 0.5,
+            "xanchor": "center",
+            "bgcolor": "rgba(17,24,39,0.7)",
+            "bordercolor": "#2b364d",
+            "borderwidth": 1,
+        },
+    }
+    fig.update_layout(title="Run Comparison: Severity & Cumulative Cost", **compare_layout)
+    fig.update_xaxes(
+        title_text="Iteration",
+        dtick=1,
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
+    )
+    fig.update_yaxes(
+        title_text="Severity (1–5)",
+        range=[0.5, 5.5],
+        dtick=1,
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
+        row=1,
+        col=1,
+    )
+    fig.update_yaxes(
+        title_text="USD",
+        gridcolor="#1f2937",
+        zerolinecolor="#2b364d",
+        linecolor="#2b364d",
+        row=1,
+        col=2,
+    )
+
+
 def build_comparison_outputs(
     selected_run_ids: list[str],
     store: TelemetryStore,
@@ -510,44 +618,7 @@ def build_comparison_outputs(
         color = COMPARE_COLORS[idx % len(COMPARE_COLORS)]
         label = f"{run_row.get('name', run_id)} ({run_id[:6]})"
 
-        speeds = [
-            float(t.get("tokens_per_sec", 0.0) or 0.0)
-            for t in turns
-            if (t.get("tokens_per_sec") or 0) > 0
-        ]
-        leader_m, workers_m, chal_m = _extract_role_models(run_row)
-        total_cost = float(run_row.get("total_cost_usd", 0.0))
-        total_tokens = int(run_row.get("total_tokens", 0))
-        avg_tps = round(sum(speeds) / len(speeds), 1) if speeds else 0.0
-        sev_vals = [
-            int(t["challenger_severity"])
-            for t in turns
-            if t.get("challenger_severity") is not None
-        ]
-        final_sev = sev_vals[-1] if sev_vals else 5
-        if len(sev_vals) >= 2 and sev_vals[0] > sev_vals[-1]:
-            cost_per_sev = f"${total_cost / (sev_vals[0] - sev_vals[-1]):.4f}"
-        else:
-            cost_per_sev = "—"
-        rows_data.append(
-            {
-                "Run Name": run_row.get("name", run_id),
-                "Score": 0.0,
-                "Tags": run_row.get("tags") or "—",
-                "Leader": leader_m,
-                "Workers": workers_m,
-                "Challenger": chal_m,
-                "Mode": run_row.get("team_mode", "?"),
-                "Iters": f"{run_row.get('completed_iterations', 0)}/{run_row.get('max_iterations', 0)}",
-                "Cost ($)": round(total_cost, 4),
-                "Cost / Sev ↓": cost_per_sev,
-                "Tokens": total_tokens,
-                "Avg tok/s": avg_tps,
-                "Verdict": run_row.get("final_verdict") or "—",
-                "Status": run_row.get("status", "?"),
-                "_final_sev": final_sev,
-            }
-        )
+        rows_data.append(_summarize_run_for_compare(run_id, run_row, turns))
 
         chal_x = [t["iteration"] for t in turns if t.get("challenger_severity") is not None]
         chal_y = [t["challenger_severity"] for t in turns if t.get("challenger_severity") is not None]
@@ -594,60 +665,8 @@ def build_comparison_outputs(
     while len(col_markdowns) < 3:
         col_markdowns.append("")
 
-    compare_layout = {
-        **PLOTLY_LAYOUT_BASE,
-        "margin": {"l": 48, "r": 24, "t": 44, "b": 72},
-        "legend": {
-            "orientation": "h",
-            "y": -0.22,
-            "x": 0.5,
-            "xanchor": "center",
-            "bgcolor": "rgba(17,24,39,0.7)",
-            "bordercolor": "#2b364d",
-            "borderwidth": 1,
-        },
-    }
-    fig.update_layout(title="Run Comparison: Severity & Cumulative Cost", **compare_layout)
-    fig.update_xaxes(
-        title_text="Iteration",
-        dtick=1,
-        gridcolor="#1f2937",
-        zerolinecolor="#2b364d",
-        linecolor="#2b364d",
-    )
-    fig.update_yaxes(
-        title_text="Severity (1–5)",
-        range=[0.5, 5.5],
-        dtick=1,
-        gridcolor="#1f2937",
-        zerolinecolor="#2b364d",
-        linecolor="#2b364d",
-        row=1,
-        col=1,
-    )
-    fig.update_yaxes(
-        title_text="USD",
-        gridcolor="#1f2937",
-        zerolinecolor="#2b364d",
-        linecolor="#2b364d",
-        row=1,
-        col=2,
-    )
-
-    if rows_data:
-        max_cost = max((r["Cost ($)"] for r in rows_data), default=0.0) or 1.0
-        max_tps = max((r["Avg tok/s"] for r in rows_data), default=0.0) or 1.0
-        for r in rows_data:
-            cost_score = (1.0 - (r["Cost ($)"] / max_cost) * 0.85) * 100.0
-            qual_score = ((6 - r["_final_sev"]) / 5.0) * 100.0
-            speed_score = (r["Avg tok/s"] / max_tps) * 100.0
-            r["Score"] = round(0.40 * cost_score + 0.35 * qual_score + 0.25 * speed_score, 1)
-        if len(rows_data) >= 2:
-            best_idx = max(range(len(rows_data)), key=lambda i: rows_data[i]["Score"])
-            rows_data[best_idx]["Run Name"] = f"🏆 {rows_data[best_idx]['Run Name']}"
-        for r in rows_data:
-            r.pop("_final_sev", None)
-
+    _style_comparison_figure(fig)
+    _score_comparison_rows(rows_data)
     df = pd.DataFrame(rows_data) if rows_data else empty_df
     return df, fig, col_markdowns[0], col_markdowns[1], col_markdowns[2]
 

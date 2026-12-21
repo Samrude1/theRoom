@@ -5,25 +5,24 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-21T14:04+02:00`
-- **Branch / Latest Commit**: `main` (`eef826c`, pushed to `origin/main`)
-- **Code Stability**: 🟢 Stable — **13/13** smoke tests passing (`pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`, 0 warnings), live OpenRouter runs verified (`9327dccad590`, `e705b1416465`).
+- **Timestamp**: `2026-12-21T15:18+02:00`
+- **Branch / Latest Commit**: `main` (`d670027`, pushed to `origin/main`)
+- **Code Stability**: 🟢 Stable — **13/13** smoke tests passing (`pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`, 0 warnings), live OpenRouter runs & exports verified (`9327dccad590`, `60aea42702d0`).
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Clean Sanitized Markdown Rendering**: Switched Live Discussion turns (`ui/renderers.py`) to `markdown-it-py` (`gfm-like`, `html=False`, images disabled, safe `http/https/mailto` links only) and normalized stray `**` stars on headings and standalone bold lines; updated `engine.py` synthesis headings (`### Iteration N Synthesis`).
-- **Active Process Indicators & Live Timer**: Replaced Gradio's flashing loading border (`show_progress="hidden"`) with an animated inline running-clock SVG, `Thinking...` / `Processing...` status banner & feed card, and a client-side `js_on_load` elapsed timer in the sticky run header.
+- **Clean Sanitized Markdown Rendering & Active Indicators**: Switched Live Discussion turns (`ui/renderers.py`) to `markdown-it-py` (`gfm-like`, `html=False`, images disabled) with heading/bold normalization, `show_progress="hidden"`, animated running-clock SVG, `Thinking...` / `Processing...` cards, and a live client-side `js_on_load` elapsed timer.
 - **Full UI Overhaul (`UI_IMPROVEMENTS.md` — 45 / 45 items)**:
-  - **P1/P2/P3 Telemetry & Live Room**: `format_duration_ms()`, status pills, budget bar, role-colored horizontal Cost & Latency charts, `Approve zone (≤1)` Challenger band, Per-Agent Summary, Per-Iteration Breakdown, Challenger Issue Tracker, turn role filter, Jump to latest, collapsible long turns, red error cards, Blackboard iteration diff, Config Presets (`presets` SQLite table), Repeat Runs consistency mode (1–5), `Ctrl+Enter`/`Esc` shortcuts, and Light Theme toggle.
-  - **Compare & Exports**: Weighted `Score` + `🏆 Winner` banner, multi-metric `Radar` chart, `Cost / Sev ↓`, editable `Tags & Notes`, turn-by-turn Replay slider, **Export Report (MD)** with deterministic TL;DR (`report.py`), rounded CSVs (`utf-8-sig`, separate `Include reasoning`), and **EU/Finnish CSV (`; + ,`)** locale export.
-- Updated `README.md` and pushed commits `a421123` and `eef826c` to `origin/main`.
+  - **P1/P2/P3 Live Room & Telemetry**: Sticky run header + budget bar, turn filter, Jump to latest, collapsible long turns, red error cards, Blackboard diff view, Config Presets (`presets` SQLite table), Repeat Runs (1–5), `Ctrl+Enter`/`Esc` shortcuts, Light Theme toggle, role-colored horizontal Cost & Latency charts, Per-Agent/Per-Iteration/Challenger Issue Tracker tables.
+  - **Compare & Simplified 3-Step Export**: Weighted `Score` + `🏆 Winner` banner, Radar chart, `Cost / Sev ↓`, editable Run Notes & Tags, turn-by-turn Replay slider, simplified 3-step Export UI (`1. Choose Saved Run` → `2. Choose Format` → `Export` + collapsed **Export Options**), deterministic Markdown Report with TL;DR (`report.py`), and **EU/Finnish CSV (`; + ,`)** locale export.
+- **Documentation Standardized & Pushed**: Updated `README.md`, translated and standardized `docs/specs.md` to English, and pushed commits `a421123`, `eef826c`, `1c5e294`, and `d670027` to `origin/main`.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Restart `python agent_room/app.py` to test the newly added **EU/Finnish CSV (`; + ,`)** export in Canva Sheets / Excel, plus try **Replay Mode**, **Radar Comparison**, **Config Presets**, and **Light Theme** on real OpenRouter runs.
-- **Target Files**: `agent_room/app.py`, `agent_room/telemetry.py`, `agent_room/ui/charts.py`
+- **Next Task**: Restart `python agent_room/app.py` (if not already restarted) and run any new multi-model benchmark experiments using **Config Presets**, **Repeat Runs**, **Replay Mode**, and the simplified **Export Run Data** flow.
+- **Target Files**: `agent_room/app.py`, `agent_room/telemetry.py`, `agent_room/report.py`
 
 ---
 

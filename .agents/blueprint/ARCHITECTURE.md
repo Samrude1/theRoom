@@ -5,10 +5,12 @@
 agent_room/
 ├── .env.example          # Environment template (OPENROUTER_API_KEY, optional overrides)
 ├── pytest.ini            # Pytest async fixture loop scope configuration
-├── requirements.txt      # gradio, openai, pydantic, plotly, pandas, python-dotenv, pytest
+├── requirements.txt      # gradio, openai, pydantic, plotly, pandas, markdown-it-py, httpx, python-dotenv, pytest
 ├── config.py             # OpenRouter endpoint, default models, paths, runtime constants
 ├── schemas.py            # Pydantic v2 schemas (AgentConfig, RunConfig, BlackboardState, TurnRecord, RoomEvent)
-├── telemetry.py          # SQLite persistence, queries, hardened CSV/JSONL export
+├── model_catalog.py      # Live OpenRouter /api/v1/models fetch, pricing/tier parsing & filtering
+├── telemetry.py          # SQLite persistence, presets, run notes/tags, queries, hardened CSV/JSONL/MD exports
+├── report.py             # Deterministic Markdown report generator with TL;DR, tables, and optional transcript
 ├── prompts.py            # English system prompts (Leader, Recruiter, Workers, locked Challenger) & context builders
 ├── llm_client.py         # OpenRouter AsyncOpenAI client construction & usage-accounting wrapper
 ├── parsers.py            # Robust JSON extraction & structured output parsers with fallbacks
@@ -18,7 +20,9 @@ agent_room/
 │   ├── __init__.py       # Barrel exports for UI helpers
 │   ├── styles.py         # Dark technical lab CSS & shared Plotly layout tokens
 │   ├── renderers.py      # Escaped HTML turn feed, Blackboard Markdown, and KPI card renderers
-│   └── charts.py         # Plotly telemetry charts & multi-run comparison helpers
+│   ├── charts.py         # Plotly telemetry charts & multi-run comparison helpers
+│   ├── handlers.py       # Modular Gradio callback handlers (catalog, presets, replay, export, compare)
+│   └── tabs.py           # Modular Gradio tab layout builders (Live Room, Telemetry, Compare)
 └── tests/
     └── test_smoke.py     # Unit & integration smoke tests with mocked AsyncOpenAI client
 ```

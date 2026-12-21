@@ -78,3 +78,23 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **Verification**:
   - `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **13 passed** (0 warnings).
   - Pushed commits `a421123` and `eef826c` to `origin/main`.
+
+- **Export UX & Specs Cleanup (`1c5e294`, `d670027`)**:
+  - Simplified Tab 3 **Export Run Data** into a 3-step flow (full-width run dropdown, `MD / CSV / JSONL` format radio, single **Export** button, collapsed **Export Options** accordion) and fixed `report.py` TL;DR severity edge case + transcript heading demotion.
+  - Translated, cleaned up, and standardized `docs/specs.md` into English aligned with the current `agent_room/` architecture.
+
+---
+
+### 2026-12-21 — Second-Pass Refactor & DRY Cleanup (`/optimize`)
+- **Files Refactored**:
+  - `agent_room/app.py`: `1,250 → 992` lines (extracted `agent_room/ui/handlers.py` at `330` lines for catalog sync/filter, timeline/diff, turn filter, exports, compare, replay, presets, and run notes/tags).
+  - `agent_room/engine.py`: Extracted `_execute_agent_call()` and `_finalize_turn_event()` to remove repeated OpenRouter call/error/persist/`RoomEvent` boilerplate across Leader Focus, Workers, Challenger, and Leader Synthesis phases inside `run_room()`.
+  - `agent_room/ui/charts.py`: Extracted `_build_agent_bar_chart()` to eliminate duplicated horizontal bar chart construction between `build_agent_cost_chart()` and `build_agent_latency_chart()`.
+- **Verification**:
+  - `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **13 passed** in `7.85s` (0 warnings).
+  - Updated `.agents/blueprint/ARCHITECTURE.md` to include `ui/handlers.py`.
+- **Tab Layout & Comparison Decomposition**:
+  - `agent_room/app.py`: `992 → 744` lines (total `1,250 → 744` lines, **−40%**); extracted `agent_room/ui/tabs.py` (`430` lines) with `build_live_room_tab()`, `build_telemetry_tab()`, and `build_compare_tab()`, and pruned unused imports.
+  - `agent_room/ui/charts.py`: Decomposed `build_comparison_outputs()` into `_summarize_run_for_compare()`, `_score_comparison_rows()`, and `_style_comparison_figure()`.
+  - Re-verified `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **13 passed** in `8.10s` (0 warnings).
+  - Updated `.agents/blueprint/ARCHITECTURE.md` to include `ui/tabs.py`.

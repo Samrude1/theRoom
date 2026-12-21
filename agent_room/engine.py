@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import queue
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from openai import AsyncOpenAI
 
@@ -404,6 +404,77 @@ async def _setup_team(
     ]
 
 
+async def _execute_agent_call(
+    *,
+    store: TelemetryStore,
+    config: RunConfig,
+    tracker: _SummaryTracker,
+    client: AsyncOpenAI,
+    agent: AgentConfig,
+    iteration: int,
+    turn_index: int,
+    messages: list[dict[str, str]],
+    error_prefix: str,
+) -> tuple[Any, RoomEvent | None]:
+    """Execute one OpenRouter call, returning ``(llm_result, error_event_or_None)``."""
+    llm_res = await call_openrouter(
+        client, agent.model_id, messages, temperature=agent.temperature
+    )
+    if llm_res.error:
+        return llm_res, _make_error_event(
+            store,
+            config,
+            tracker,
+            iteration=iteration,
+            turn_index=turn_index,
+            agent_name=agent.name,
+            model_id=agent.model_id,
+            message=f"{error_prefix}: {llm_res.error}",
+            input_messages=messages,
+            llm_result=llm_res,
+        )
+    return llm_res, None
+
+
+def _finalize_turn_event(
+    *,
+    store: TelemetryStore,
+    config: RunConfig,
+    tracker: _SummaryTracker,
+    agent: AgentConfig,
+    iteration: int,
+    turn_index: int,
+    raw_output: str,
+    input_messages: list[dict[str, str]],
+    llm_result: Any,
+    message: str,
+    challenger_severity: int | None = None,
+    challenger_verdict: str | None = None,
+) -> RoomEvent:
+    """Persist a completed agent turn and wrap it in a ``turn`` RoomEvent."""
+    turn = _persist_turn(
+        store,
+        config,
+        tracker,
+        iteration=iteration,
+        turn_index=turn_index,
+        agent_name=agent.name,
+        role=agent.role,
+        model_id=agent.model_id,
+        raw_output=raw_output,
+        input_messages=input_messages,
+        llm_result=llm_result,
+        challenger_severity=challenger_severity,
+        challenger_verdict=challenger_verdict,
+    )
+    return RoomEvent(
+        event_type="turn",
+        turn=turn,
+        summary=tracker.snapshot(),
+        message=message,
+    )
+
+
 async def run_room(
     config: RunConfig,
     control: RunControl,
@@ -539,46 +610,36 @@ async def run_room(
                 previous_critique=previous_critique,
                 human_messages=human_notes,
             )
-            focus_res = await call_openrouter(
-                client, leader.model_id, focus_msgs, temperature=leader.temperature
-            )
-            if focus_res.error:
-                final_status = "error"
-                yield _make_error_event(
-                    store,
-                    config,
-                    tracker,
-                    iteration=iteration,
-                    turn_index=turn_index,
-                    agent_name=leader.name,
-                    model_id=leader.model_id,
-                    message=f"Leader focus call failed: {focus_res.error}",
-                    input_messages=focus_msgs,
-                    llm_result=focus_res,
-                )
-                break
-
-            focus_turn = _persist_turn(
-                store,
-                config,
-                tracker,
+            focus_res, err_ev = await _execute_agent_call(
+                store=store,
+                config=config,
+                tracker=tracker,
+                client=client,
+                agent=leader,
                 iteration=iteration,
                 turn_index=turn_index,
-                agent_name=leader.name,
-                role="leader",
-                model_id=leader.model_id,
+                messages=focus_msgs,
+                error_prefix="Leader focus call failed",
+            )
+            if err_ev is not None:
+                final_status = "error"
+                yield err_ev
+                break
+
+            yield _finalize_turn_event(
+                store=store,
+                config=config,
+                tracker=tracker,
+                agent=leader,
+                iteration=iteration,
+                turn_index=turn_index,
                 raw_output=focus_res.content,
                 input_messages=focus_msgs,
                 llm_result=focus_res,
+                message=f"Iteration {iteration}: Leader set focus.",
             )
             turn_index += 1
             current_turns.append((leader.name, "leader", focus_res.content))
-            yield RoomEvent(
-                event_type="turn",
-                turn=focus_turn,
-                summary=tracker.snapshot(),
-                message=f"Iteration {iteration}: Leader set focus.",
-            )
 
             # 2) Workers discuss freely in natural language.
             stop_outer = False
@@ -617,47 +678,37 @@ async def run_room(
                         previous_summary=previous_summary,
                         human_messages=human_notes,
                     )
-                    w_res = await call_openrouter(
-                        client, worker.model_id, w_msgs, temperature=worker.temperature
+                    w_res, err_ev = await _execute_agent_call(
+                        store=store,
+                        config=config,
+                        tracker=tracker,
+                        client=client,
+                        agent=worker,
+                        iteration=iteration,
+                        turn_index=turn_index,
+                        messages=w_msgs,
+                        error_prefix="Worker call failed",
                     )
-                    if w_res.error:
+                    if err_ev is not None:
                         final_status = "error"
-                        yield _make_error_event(
-                            store,
-                            config,
-                            tracker,
-                            iteration=iteration,
-                            turn_index=turn_index,
-                            agent_name=worker.name,
-                            model_id=worker.model_id,
-                            message=f"Worker call failed: {w_res.error}",
-                            input_messages=w_msgs,
-                            llm_result=w_res,
-                        )
+                        yield err_ev
                         stop_outer = True
                         break
 
-                    w_turn = _persist_turn(
-                        store,
-                        config,
-                        tracker,
+                    yield _finalize_turn_event(
+                        store=store,
+                        config=config,
+                        tracker=tracker,
+                        agent=worker,
                         iteration=iteration,
                         turn_index=turn_index,
-                        agent_name=worker.name,
-                        role="worker",
-                        model_id=worker.model_id,
                         raw_output=w_res.content,
                         input_messages=w_msgs,
                         llm_result=w_res,
+                        message=f"Iteration {iteration}: {worker.name} responded.",
                     )
                     turn_index += 1
                     current_turns.append((worker.name, "worker", w_res.content))
-                    yield RoomEvent(
-                        event_type="turn",
-                        turn=w_turn,
-                        summary=tracker.snapshot(),
-                        message=f"Iteration {iteration}: {worker.name} responded.",
-                    )
                 if stop_outer:
                     break
             if stop_outer:
@@ -687,55 +738,45 @@ async def run_room(
                 previous_summary=previous_summary,
                 human_messages=human_notes,
             )
-            chal_res = await call_openrouter(
-                client, challenger.model_id, chal_msgs, temperature=challenger.temperature
+            chal_res, err_ev = await _execute_agent_call(
+                store=store,
+                config=config,
+                tracker=tracker,
+                client=client,
+                agent=challenger,
+                iteration=iteration,
+                turn_index=turn_index,
+                messages=chal_msgs,
+                error_prefix="Challenger call failed",
             )
-            if chal_res.error:
+            if err_ev is not None:
                 final_status = "error"
-                yield _make_error_event(
-                    store,
-                    config,
-                    tracker,
-                    iteration=iteration,
-                    turn_index=turn_index,
-                    agent_name=challenger.name,
-                    model_id=challenger.model_id,
-                    message=f"Challenger call failed: {chal_res.error}",
-                    input_messages=chal_msgs,
-                    llm_result=chal_res,
-                )
+                yield err_ev
                 break
 
             evaluation = parse_challenger_evaluation(chal_res.content)
             previous_critique = (
                 f"[{evaluation.verdict} | Severity {evaluation.severity}/5]\n{evaluation.critique}"
             )
-            chal_turn = _persist_turn(
-                store,
-                config,
-                tracker,
+            yield _finalize_turn_event(
+                store=store,
+                config=config,
+                tracker=tracker,
+                agent=challenger,
                 iteration=iteration,
                 turn_index=turn_index,
-                agent_name=challenger.name,
-                role="challenger",
-                model_id=challenger.model_id,
                 raw_output=evaluation.critique,
                 input_messages=chal_msgs,
                 llm_result=chal_res,
                 challenger_severity=evaluation.severity,
                 challenger_verdict=evaluation.verdict,
-            )
-            turn_index += 1
-            current_turns.append((challenger.name, "challenger", previous_critique))
-            yield RoomEvent(
-                event_type="turn",
-                turn=chal_turn,
-                summary=tracker.snapshot(),
                 message=(
                     f"Iteration {iteration}: Challenger verdict {evaluation.verdict} "
                     f"(severity {evaluation.severity}/5)."
                 ),
             )
+            turn_index += 1
+            current_turns.append((challenger.name, "challenger", previous_critique))
 
             halt = _check_halt(control, tracker, config)
             if halt:
@@ -763,23 +804,20 @@ async def run_room(
                 previous_summary=previous_summary,
                 human_messages=human_notes,
             )
-            synth_res = await call_openrouter(
-                client, leader.model_id, synth_msgs, temperature=leader.temperature
+            synth_res, err_ev = await _execute_agent_call(
+                store=store,
+                config=config,
+                tracker=tracker,
+                client=client,
+                agent=leader,
+                iteration=iteration,
+                turn_index=turn_index,
+                messages=synth_msgs,
+                error_prefix="Leader synthesis failed",
             )
-            if synth_res.error:
+            if err_ev is not None:
                 final_status = "error"
-                yield _make_error_event(
-                    store,
-                    config,
-                    tracker,
-                    iteration=iteration,
-                    turn_index=turn_index,
-                    agent_name=leader.name,
-                    model_id=leader.model_id,
-                    message=f"Leader synthesis failed: {synth_res.error}",
-                    input_messages=synth_msgs,
-                    llm_result=synth_res,
-                )
+                yield err_ev
                 break
 
             synthesis = parse_leader_synthesis(synth_res.content, iteration, board)
@@ -788,23 +826,16 @@ async def run_room(
             tracker.summary.completed_iterations = iteration
             store.save_blackboard(config.run_id, board)
 
-            synth_turn = _persist_turn(
-                store,
-                config,
-                tracker,
+            yield _finalize_turn_event(
+                store=store,
+                config=config,
+                tracker=tracker,
+                agent=leader,
                 iteration=iteration,
                 turn_index=turn_index,
-                agent_name=leader.name,
-                role="leader",
-                model_id=leader.model_id,
                 raw_output=f"### Iteration {iteration} Synthesis\n\n{synthesis.summary}",
                 input_messages=synth_msgs,
                 llm_result=synth_res,
-            )
-            yield RoomEvent(
-                event_type="turn",
-                turn=synth_turn,
-                summary=tracker.snapshot(),
                 message=f"Iteration {iteration}: Leader updated Blackboard.",
             )
             yield RoomEvent(

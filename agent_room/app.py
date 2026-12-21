@@ -17,29 +17,16 @@ if _THIS_DIR not in sys.path:
 
 import gradio as gr
 
-from config import (
-    APP_TITLE,
-    DEFAULT_CHALLENGER_MODEL,
-    DEFAULT_DISCUSSION_ROUNDS,
-    DEFAULT_LEADER_MODEL,
-    DEFAULT_MAX_BUDGET_USD,
-    DEFAULT_MAX_ITERATIONS,
-    DEFAULT_MAX_WORKERS,
-    DEFAULT_MODELS,
-    DEFAULT_WORKER_1_MODEL,
-    DEFAULT_WORKER_2_MODEL,
-    MAX_DISCUSSION_ROUNDS,
-    MAX_ITERATIONS_LIMIT,
-    MAX_WORKERS_LIMIT,
-    MIN_WORKERS_LIMIT,
-)
+from config import APP_TITLE
 from engine import RunControl, run_room
-from model_catalog import (
-    OpenRouterModel,
-    fetch_openrouter_models,
-    filter_models,
-    format_model_choices,
+from ui.handlers import (
+    build_store_handlers,
+    handle_filter_models,
+    handle_filter_turns,
+    handle_sync_models,
+    handle_timeline,
 )
+from ui.tabs import build_compare_tab, build_live_room_tab, build_telemetry_tab
 from schemas import BlackboardState, RunConfig, RunSummary, TurnRecord
 from telemetry import TelemetryStore
 from ui import (
@@ -48,12 +35,10 @@ from ui import (
     build_agent_latency_chart,
     build_agent_summary_table,
     build_challenger_pulse_chart,
-    build_comparison_extras,
     build_comparison_outputs,
     build_issue_tracker_table,
     build_iteration_summary_table,
     build_tokens_chart,
-    empty_figure,
     format_run_choices,
     render_blackboard_diff,
     render_blackboard_markdown,
@@ -61,7 +46,6 @@ from ui import (
     render_run_header,
     render_status_banner,
     render_turn_feed,
-    render_winner_banner,
 )
 
 __all__ = [
@@ -170,310 +154,80 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         sticky_header = gr.HTML(**sticky_header_kwargs)
 
         with gr.Tabs():
-            # Tab 1: Live Room (Control & Discussion)
-            with gr.Tab("Live Room"):
-                with gr.Row():
-                    with gr.Column(scale=4):
-                        with gr.Accordion("Config Presets (Save / Load)", open=False):
-                            with gr.Row():
-                                preset_dropdown = gr.Dropdown(
-                                    label="Saved Presets",
-                                    choices=store.list_presets(),
-                                    scale=3,
-                                )
-                                load_preset_btn = gr.Button("Load", size="sm", scale=1)
-                                delete_preset_btn = gr.Button("Delete", size="sm", scale=1)
-                            with gr.Row():
-                                preset_name_input = gr.Textbox(
-                                    label="Preset Name",
-                                    placeholder="e.g., Fast 2-Iter Morning Test",
-                                    scale=3,
-                                )
-                                save_preset_btn = gr.Button("Save Current", size="sm", scale=1)
-                            preset_status = gr.Markdown("")
-                        run_name = gr.Textbox(
-                            label="Run Name / Tag",
-                            value="Qwen3.8 vs Kimi - Benchmark 1",
-                            placeholder="e.g., Qwen3.8 vs Kimi - Test 1",
-                        )
-                        problem_statement = gr.Textbox(
-                            label="Problem Statement (Pinned Goal)",
-                            lines=4,
-                            placeholder="Describe the problem the multi-agent team must solve...",
-                            value="Design a resilient rate-limiting architecture for a multi-tenant public API handling bursty traffic with minimal p99 latency overhead.",
-                        )
-                        success_criteria = gr.Textbox(
-                            label="Success Criteria (optional)",
-                            lines=2,
-                            placeholder="List concrete, verifiable requirements...",
-                            value="Include algorithm choice, distributed state strategy, failure-mode fallback, and clear verification metrics.",
-                        )
-                        team_mode = gr.Radio(
-                            label="Team Mode",
-                            choices=[
-                                ("Fixed (Benchmark)", "fixed"),
-                                ("Dynamic (Leader Recruits)", "dynamic"),
-                            ],
-                            value="fixed",
-                        )
-                        with gr.Row():
-                            max_workers = gr.Slider(
-                                label="Max Workers (Dynamic)",
-                                minimum=MIN_WORKERS_LIMIT,
-                                maximum=MAX_WORKERS_LIMIT,
-                                step=1,
-                                value=DEFAULT_MAX_WORKERS,
-                            )
-                            discussion_rounds = gr.Slider(
-                                label="Discussion Rounds / Iter",
-                                minimum=1,
-                                maximum=MAX_DISCUSSION_ROUNDS,
-                                step=1,
-                                value=DEFAULT_DISCUSSION_ROUNDS,
-                            )
+            t1 = build_live_room_tab(store)
+            t2 = build_telemetry_tab()
+            t3 = build_compare_tab(initial_choices)
 
-                        gr.Markdown("#### Model Selection (choose preset, sync live catalog, or paste any ID)")
-                        with gr.Row():
-                            model_filter = gr.Radio(
-                                label="Catalog Filter",
-                                choices=[
-                                    ("All", "all"),
-                                    ("Cheap (≤$0.50/M)", "cheap"),
-                                    ("Reasoning", "reasoning"),
-                                    ("Free", "free"),
-                                ],
-                                value="all",
-                                scale=3,
-                            )
-                            sync_models_btn = gr.Button("Sync OpenRouter Models", size="sm", scale=1)
-                        catalog_status = gr.Markdown(
-                            "_Using 4 preset models — click **Sync OpenRouter Models** to load the full catalog._"
-                        )
-                        leader_model = gr.Dropdown(
-                            label="Leader Model",
-                            choices=DEFAULT_MODELS,
-                            value=DEFAULT_LEADER_MODEL,
-                            allow_custom_value=True,
-                        )
-                        worker_1_model = gr.Dropdown(
-                            label="Worker 1 Model",
-                            choices=DEFAULT_MODELS,
-                            value=DEFAULT_WORKER_1_MODEL,
-                            allow_custom_value=True,
-                        )
-                        worker_2_model = gr.Dropdown(
-                            label="Worker 2 Model",
-                            choices=DEFAULT_MODELS,
-                            value=DEFAULT_WORKER_2_MODEL,
-                            allow_custom_value=True,
-                        )
-                        challenger_model = gr.Dropdown(
-                            label="Challenger Model (System-Locked Red Team)",
-                            choices=DEFAULT_MODELS,
-                            value=DEFAULT_CHALLENGER_MODEL,
-                            allow_custom_value=True,
-                        )
+        preset_dropdown = t1["preset_dropdown"]
+        load_preset_btn = t1["load_preset_btn"]
+        delete_preset_btn = t1["delete_preset_btn"]
+        preset_name_input = t1["preset_name_input"]
+        save_preset_btn = t1["save_preset_btn"]
+        preset_status = t1["preset_status"]
+        run_name = t1["run_name"]
+        problem_statement = t1["problem_statement"]
+        success_criteria = t1["success_criteria"]
+        team_mode = t1["team_mode"]
+        max_workers = t1["max_workers"]
+        discussion_rounds = t1["discussion_rounds"]
+        model_filter = t1["model_filter"]
+        sync_models_btn = t1["sync_models_btn"]
+        catalog_status = t1["catalog_status"]
+        leader_model = t1["leader_model"]
+        worker_1_model = t1["worker_1_model"]
+        worker_2_model = t1["worker_2_model"]
+        challenger_model = t1["challenger_model"]
+        max_iterations = t1["max_iterations"]
+        max_budget_usd = t1["max_budget_usd"]
+        repeat_runs = t1["repeat_runs"]
+        early_stopping = t1["early_stopping"]
+        start_btn = t1["start_btn"]
+        stop_btn = t1["stop_btn"]
+        status_banner = t1["status_banner"]
+        hitl_input = t1["hitl_input"]
+        hitl_btn = t1["hitl_btn"]
+        hitl_status = t1["hitl_status"]
+        turn_filter = t1["turn_filter"]
+        live_feed = t1["live_feed"]
+        timeline_slider = t1["timeline_slider"]
+        blackboard_view = t1["blackboard_view"]
+        blackboard_diff = t1["blackboard_diff"]
 
-                        with gr.Row():
-                            max_iterations = gr.Slider(
-                                label="Iterations",
-                                minimum=1,
-                                maximum=MAX_ITERATIONS_LIMIT,
-                                step=1,
-                                value=DEFAULT_MAX_ITERATIONS,
-                            )
-                            max_budget_usd = gr.Number(
-                                label="Budget Cap (USD)",
-                                value=DEFAULT_MAX_BUDGET_USD,
-                                minimum=0.0,
-                                precision=4,
-                            )
-                            repeat_runs = gr.Slider(
-                                label="Repeat Runs (Consistency)",
-                                minimum=1,
-                                maximum=5,
-                                step=1,
-                                value=1,
-                            )
-                        early_stopping = gr.Checkbox(
-                            label="Early Stopping (stop if Challenger returns APPROVE and severity <= 1)",
-                            value=False,
-                        )
+        kpi_html = t2["kpi_html"]
+        tokens_plot = t2["tokens_plot"]
+        pulse_plot = t2["pulse_plot"]
+        agent_cost_plot = t2["agent_cost_plot"]
+        agent_latency_plot = t2["agent_latency_plot"]
+        agent_summary_table = t2["agent_summary_table"]
+        iteration_summary_table = t2["iteration_summary_table"]
+        issue_tracker_table = t2["issue_tracker_table"]
 
-                        with gr.Row():
-                            start_btn = gr.Button("Start", variant="primary", elem_id="ar-start-btn")
-                            stop_btn = gr.Button("Stop / Abort", variant="stop", elem_id="ar-stop-btn")
-
-                        status_banner = gr.HTML(value=render_status_banner("Idle", state="idle"))
-
-                        gr.Markdown("#### Human-in-the-Loop")
-                        hitl_input = gr.Textbox(
-                            label="Inject guidance mid-run",
-                            placeholder="e.g., Focus on Redis outage behavior before finalizing.",
-                            lines=2,
-                        )
-                        hitl_btn = gr.Button("Inject Message into Room")
-                        hitl_status = gr.Markdown("")
-
-                    with gr.Column(scale=7):
-                        with gr.Tabs():
-                            with gr.Tab("Live Discussion"):
-                                turn_filter = gr.Radio(
-                                    label="Filter Turns",
-                                    choices=[
-                                        ("All", "all"),
-                                        ("Leader", "leader"),
-                                        ("Workers", "worker"),
-                                        ("Challenger", "challenger"),
-                                        ("Errors", "error"),
-                                    ],
-                                    value="all",
-                                )
-                                live_feed = gr.HTML(value=render_turn_feed([]))
-                            with gr.Tab("Blackboard & Timeline"):
-                                timeline_slider = gr.Slider(
-                                    label="Iteration Snapshot",
-                                    minimum=0,
-                                    maximum=1,
-                                    step=1,
-                                    value=0,
-                                    interactive=True,
-                                )
-                                blackboard_view = gr.Markdown(value=render_blackboard_markdown(None))
-                                with gr.Accordion("Changes from Previous Iteration", open=False):
-                                    blackboard_diff = gr.Markdown(
-                                        value=render_blackboard_diff(None, None)
-                                    )
-
-            # Tab 2: Live Telemetry & Analytics
-            with gr.Tab("Live Telemetry & Analytics"):
-                kpi_html = gr.HTML(value=render_kpi_cards(None))
-                with gr.Row():
-                    tokens_plot = gr.Plot(value=build_tokens_chart([]), show_label=False)
-                    pulse_plot = gr.Plot(value=build_challenger_pulse_chart([]), show_label=False)
-                with gr.Row():
-                    agent_cost_plot = gr.Plot(value=build_agent_cost_chart([]), show_label=False)
-                    agent_latency_plot = gr.Plot(value=build_agent_latency_chart([]), show_label=False)
-                agent_summary_table = gr.Dataframe(
-                    value=build_agent_summary_table([]),
-                    label="Per-Agent Summary",
-                    interactive=False,
-                )
-                iteration_summary_table = gr.Dataframe(
-                    value=build_iteration_summary_table([]),
-                    label="Per-Iteration Breakdown",
-                    interactive=False,
-                )
-                issue_tracker_table = gr.Dataframe(
-                    value=build_issue_tracker_table([]),
-                    label="Challenger Issue Tracker",
-                    interactive=False,
-                )
-
-            # Tab 3: Benchmark & Compare Runs
-            with gr.Tab("Benchmark & Compare Runs"):
-                with gr.Row():
-                    compare_selector = gr.Dropdown(
-                        label="Select Saved Runs to Compare (2–3 recommended)",
-                        choices=initial_choices,
-                        multiselect=True,
-                        scale=5,
-                    )
-                    select_latest_btn = gr.Button("Select Latest 2", scale=1)
-                    clear_compare_btn = gr.Button("Clear", scale=1)
-                    refresh_runs_btn = gr.Button("Refresh Runs", scale=1)
-
-                compare_winner_html = gr.HTML(value=render_winner_banner([]))
-                compare_table = gr.Dataframe(label="Comparison Table", interactive=False)
-                with gr.Row():
-                    compare_plot = gr.Plot(
-                        value=empty_figure(
-                            "Run Comparison: Severity & Cumulative Cost",
-                            "Select 1–3 runs to compare",
-                        ),
-                        show_label=False,
-                    )
-                    compare_radar_plot = gr.Plot(
-                        value=empty_figure(
-                            "Multi-Metric Radar Comparison",
-                            "Select 1–3 runs to compare",
-                        ),
-                        show_label=False,
-                    )
-
-                gr.Markdown("### Final Blackboard Solutions (Side-by-Side)")
-                with gr.Row():
-                    compare_col_1 = gr.HTML(value="", visible=False)
-                    compare_col_2 = gr.HTML(value="", visible=False)
-                    compare_col_3 = gr.HTML(value="", visible=False)
-
-                gr.Markdown("### Export Run Data")
-                export_run_selector = gr.Dropdown(
-                    label="1. Choose Saved Run",
-                    choices=initial_choices,
-                )
-                with gr.Row():
-                    export_format = gr.Radio(
-                        label="2. Choose Format",
-                        choices=[
-                            ("Markdown Report (TL;DR + Summary)", "md"),
-                            ("Spreadsheet (CSV)", "csv"),
-                            ("Raw Log (JSONL)", "jsonl"),
-                        ],
-                        value="md",
-                        scale=4,
-                    )
-                    export_btn = gr.Button("Export", variant="primary", scale=1)
-                with gr.Accordion("Export Options (Full Text, Reasoning, EU/Finnish CSV)", open=False):
-                    with gr.Row():
-                        export_include_text = gr.Checkbox(
-                            label="Include full discussion text (MD / CSV)",
-                            value=False,
-                        )
-                        export_include_reasoning = gr.Checkbox(
-                            label="Include model reasoning (CSV)",
-                            value=False,
-                        )
-                        export_eu_csv = gr.Checkbox(
-                            label="EU / Finnish CSV (; delimiter, comma decimals)",
-                            value=False,
-                        )
-                export_file = gr.File(label="Click to Download", visible=False)
-                export_status = gr.Markdown("")
-
-                gr.Markdown("### Run Notes & Tags")
-                with gr.Row():
-                    notes_tags_input = gr.Textbox(
-                        label="Tags (comma-separated)",
-                        placeholder="e.g., baseline, cheap, morning-routine",
-                        scale=2,
-                    )
-                    notes_body_input = gr.Textbox(
-                        label="Notes",
-                        placeholder="Observations about this run...",
-                        lines=2,
-                        scale=4,
-                    )
-                    save_notes_btn = gr.Button("Save Notes & Tags", scale=1)
-                notes_status = gr.Markdown("")
-
-                with gr.Accordion("Replay Saved Run Turn-by-Turn", open=False):
-                    with gr.Row():
-                        replay_run_selector = gr.Dropdown(
-                            label="Select Run to Replay",
-                            choices=initial_choices,
-                            scale=3,
-                        )
-                        replay_slider = gr.Slider(
-                            label="Turn Step",
-                            minimum=0,
-                            maximum=1,
-                            step=1,
-                            value=0,
-                            interactive=True,
-                            scale=4,
-                        )
-                    replay_feed = gr.HTML(value=render_turn_feed([]))
+        compare_selector = t3["compare_selector"]
+        select_latest_btn = t3["select_latest_btn"]
+        clear_compare_btn = t3["clear_compare_btn"]
+        refresh_runs_btn = t3["refresh_runs_btn"]
+        compare_winner_html = t3["compare_winner_html"]
+        compare_table = t3["compare_table"]
+        compare_plot = t3["compare_plot"]
+        compare_radar_plot = t3["compare_radar_plot"]
+        compare_col_1 = t3["compare_col_1"]
+        compare_col_2 = t3["compare_col_2"]
+        compare_col_3 = t3["compare_col_3"]
+        export_run_selector = t3["export_run_selector"]
+        export_format = t3["export_format"]
+        export_btn = t3["export_btn"]
+        export_include_text = t3["export_include_text"]
+        export_include_reasoning = t3["export_include_reasoning"]
+        export_eu_csv = t3["export_eu_csv"]
+        export_file = t3["export_file"]
+        export_status = t3["export_status"]
+        notes_tags_input = t3["notes_tags_input"]
+        notes_body_input = t3["notes_body_input"]
+        save_notes_btn = t3["save_notes_btn"]
+        notes_status = t3["notes_status"]
+        replay_run_selector = t3["replay_run_selector"]
+        replay_slider = t3["replay_slider"]
+        replay_feed = t3["replay_feed"]
 
         # Event handlers
         async def handle_start(
@@ -739,278 +493,18 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             control.push_human_message(cleaned)
             return "", f"_Queued for next checkpoint: {cleaned}_"
 
-        def handle_timeline(selected_iter: int, bb_dict: dict[str, Any]) -> tuple[str, str]:
-            if not bb_dict:
-                return render_blackboard_markdown(None), render_blackboard_diff(None, None)
-            key = str(int(selected_iter))
-            if key in bb_dict:
-                curr_iter = int(selected_iter)
-            else:
-                keys = sorted(int(k) for k in bb_dict.keys())
-                curr_iter = max((k for k in keys if k <= int(selected_iter)), default=keys[0])
-            curr_bb = bb_dict[str(curr_iter)]
-            prev_bb = bb_dict.get(str(curr_iter - 1))
-            return render_blackboard_markdown(curr_bb), render_blackboard_diff(prev_bb, curr_bb)
-
-        def handle_filter_turns(role_filter: str, raw_turns: list[dict[str, Any]] | None) -> str:
-            parsed = [TurnRecord.model_validate(item) for item in (raw_turns or [])]
-            return render_turn_feed(parsed, role_filter=role_filter or "all")
-
-        def handle_refresh_runs() -> tuple[Any, Any, Any]:
-            choices = format_run_choices(store)
-            return gr.update(choices=choices), gr.update(choices=choices), gr.update(choices=choices)
-
-        def _dropdown_update_preserving_value(
-            choices: list[tuple[str, str]],
-            current_value: str | None,
-        ) -> Any:
-            available = {val for _label, val in choices}
-            if current_value and current_value not in available:
-                return gr.update(
-                    choices=[(f"{current_value} (selected)", current_value), *choices],
-                    value=current_value,
-                )
-            return gr.update(choices=choices, value=current_value)
-
-        def _apply_catalog_filter(
-            models: list[OpenRouterModel],
-            filter_mode: str,
-            cur_leader: str,
-            cur_w1: str,
-            cur_w2: str,
-            cur_chal: str,
-            status_prefix: str = "",
-        ) -> tuple[Any, ...]:
-            filtered = filter_models(models, mode=filter_mode)
-            choices = format_model_choices(filtered)
-            label_map = {
-                "all": "All",
-                "cheap": "Cheap (≤$0.50/M)",
-                "reasoning": "Reasoning",
-                "free": "Free",
-            }
-            mode_label = label_map.get(filter_mode, filter_mode)
-            status_msg = (
-                f"{status_prefix}Showing **{len(filtered)}** of **{len(models)}** models "
-                f"(filter: _{mode_label}_). Presets pinned at top."
-            )
-            return (
-                _dropdown_update_preserving_value(choices, cur_leader),
-                _dropdown_update_preserving_value(choices, cur_w1),
-                _dropdown_update_preserving_value(choices, cur_w2),
-                _dropdown_update_preserving_value(choices, cur_chal),
-                [m.to_dict() for m in models],
-                status_msg,
-            )
-
-        async def handle_sync_models(
-            filter_mode: str,
-            cur_leader: str,
-            cur_w1: str,
-            cur_w2: str,
-            cur_chal: str,
-        ) -> tuple[Any, ...]:
-            try:
-                models = await fetch_openrouter_models()
-            except Exception as exc:
-                return (
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    f"_Failed to sync OpenRouter models: {type(exc).__name__}: {exc}_",
-                )
-            if not models:
-                return (
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    [],
-                    "_OpenRouter returned an empty model list._",
-                )
-            return _apply_catalog_filter(
-                models,
-                filter_mode,
-                cur_leader,
-                cur_w1,
-                cur_w2,
-                cur_chal,
-                status_prefix="Synced live catalog — ",
-            )
-
-        async def handle_filter_models(
-            filter_mode: str,
-            raw_catalog: list[dict[str, Any]] | None,
-            cur_leader: str,
-            cur_w1: str,
-            cur_w2: str,
-            cur_chal: str,
-        ) -> tuple[Any, ...]:
-            if not raw_catalog:
-                return await handle_sync_models(filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
-            models = [OpenRouterModel.from_dict(item) for item in raw_catalog]
-            return _apply_catalog_filter(models, filter_mode, cur_leader, cur_w1, cur_w2, cur_chal)
-
-        def handle_export(
-            run_id: str | None,
-            fmt: str,
-            include_text: bool = False,
-            include_reasoning: bool = False,
-            eu_locale: bool = False,
-        ) -> tuple[Any, str]:
-            if not run_id:
-                return gr.update(visible=False), "_Choose a saved run first._"
-            try:
-                if fmt == "csv":
-                    path = store.export_run_csv(
-                        run_id,
-                        include_text=include_text,
-                        include_reasoning=include_reasoning,
-                        eu_locale=eu_locale,
-                    )
-                elif fmt == "md":
-                    path = store.export_run_markdown(run_id, include_transcript=include_text)
-                else:
-                    path = store.export_run_jsonl(run_id)
-                return gr.update(value=path, visible=True), f"Ready to download ({fmt.upper()}): `{path}`"
-            except Exception as exc:
-                return gr.update(visible=False), f"Export failed: {exc}"
-
-        def handle_compare_change(selected_ids: list[str] | None) -> tuple[Any, ...]:
-            ids = selected_ids or []
-            df, fig, c1, c2, c3 = build_comparison_outputs(ids, store)
-            winner_html, radar_fig = build_comparison_extras(ids, store)
-            return (
-                winner_html,
-                df,
-                fig,
-                radar_fig,
-                gr.update(value=c1, visible=bool(c1)),
-                gr.update(value=c2, visible=bool(c2)),
-                gr.update(value=c3, visible=bool(c3)),
-            )
-
-        def handle_replay_select(run_id: str | None) -> tuple[Any, str]:
-            if not run_id:
-                return gr.update(minimum=0, maximum=1, value=0), render_turn_feed([])
-            details = store.get_run_details(run_id)
-            if not details or not details["turns"]:
-                return gr.update(minimum=0, maximum=1, value=0), render_turn_feed([])
-            parsed = [TurnRecord.model_validate(t) for t in details["turns"]]
-            return gr.update(minimum=1, maximum=len(parsed), value=len(parsed)), render_turn_feed(parsed)
-
-        def handle_replay_step(run_id: str | None, step: int) -> str:
-            if not run_id:
-                return render_turn_feed([])
-            details = store.get_run_details(run_id)
-            if not details or not details["turns"]:
-                return render_turn_feed([])
-            parsed = [TurnRecord.model_validate(t) for t in details["turns"]]
-            return render_turn_feed(parsed[: max(0, int(step))])
-
-        def handle_select_latest_two() -> list[str]:
-            return [row["run_id"] for row in store.list_runs(limit=2)]
-
-        def handle_save_preset(
-            p_name: str,
-            r_name: str,
-            prob: str,
-            crit: str,
-            mode: str,
-            workers_cap: int,
-            rounds_per_iter: int,
-            m_leader: str,
-            m_w1: str,
-            m_w2: str,
-            m_chal: str,
-            iters: int,
-            budget: float,
-            early_stop: bool,
-        ) -> tuple[Any, str]:
-            cleaned = (p_name or "").strip()
-            if not cleaned:
-                return gr.update(), "_Enter a Preset Name first._"
-            store.save_preset(
-                cleaned,
-                {
-                    "run_name": r_name,
-                    "problem_statement": prob,
-                    "success_criteria": crit,
-                    "team_mode": mode,
-                    "max_workers": int(workers_cap),
-                    "discussion_rounds": int(rounds_per_iter),
-                    "leader_model": m_leader,
-                    "worker_1_model": m_w1,
-                    "worker_2_model": m_w2,
-                    "challenger_model": m_chal,
-                    "max_iterations": int(iters),
-                    "max_budget_usd": float(budget or 0.0),
-                    "early_stopping": bool(early_stop),
-                },
-            )
-            return gr.update(choices=store.list_presets(), value=cleaned), f"Saved preset `{cleaned}`."
-
-        def handle_load_preset(p_name: str | None) -> tuple[Any, ...]:
-            if not p_name:
-                return (*([gr.update()] * 14), "_Select a preset to load._")
-            data = store.get_preset(p_name)
-            if not data:
-                return (*([gr.update()] * 14), f"_Preset `{p_name}` not found._")
-            return (
-                data.get("run_name", gr.update()),
-                data.get("problem_statement", gr.update()),
-                data.get("success_criteria", gr.update()),
-                data.get("team_mode", gr.update()),
-                data.get("max_workers", gr.update()),
-                data.get("discussion_rounds", gr.update()),
-                data.get("leader_model", gr.update()),
-                data.get("worker_1_model", gr.update()),
-                data.get("worker_2_model", gr.update()),
-                data.get("challenger_model", gr.update()),
-                data.get("max_iterations", gr.update()),
-                data.get("max_budget_usd", gr.update()),
-                data.get("early_stopping", gr.update()),
-                p_name,
-                f"Loaded preset `{p_name}`.",
-            )
-
-        def handle_delete_preset(p_name: str | None) -> tuple[Any, str]:
-            if not p_name:
-                return gr.update(), "_Select a preset to delete._"
-            store.delete_preset(p_name)
-            return gr.update(choices=store.list_presets(), value=None), f"Deleted preset `{p_name}`."
-
-        def handle_load_run_notes(run_id: str | None) -> tuple[str, str, str]:
-            if not run_id:
-                return "", "", ""
-            details = store.get_run_details(run_id)
-            if not details:
-                return "", "", ""
-            run_row = details["run"]
-            return str(run_row.get("tags") or ""), str(run_row.get("notes") or ""), ""
-
-        def handle_save_run_notes(
-            run_id: str | None,
-            tags: str,
-            notes: str,
-            selected_compare: list[str] | None,
-        ) -> tuple[str, Any, Any, Any, Any, Any, Any, Any]:
-            if not run_id:
-                return (
-                    "_Select a run above first._",
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                )
-            store.update_run_metadata(run_id, tags=tags, notes=notes)
-            winner_html, df, fig, radar_fig, c1, c2, c3 = handle_compare_change(selected_compare)
-            return f"Saved tags & notes for `{run_id}`.", winner_html, df, fig, radar_fig, c1, c2, c3
+        handlers = build_store_handlers(store)
+        handle_refresh_runs = handlers["handle_refresh_runs"]
+        handle_export = handlers["handle_export"]
+        handle_compare_change = handlers["handle_compare_change"]
+        handle_replay_select = handlers["handle_replay_select"]
+        handle_replay_step = handlers["handle_replay_step"]
+        handle_select_latest_two = handlers["handle_select_latest_two"]
+        handle_save_preset = handlers["handle_save_preset"]
+        handle_load_preset = handlers["handle_load_preset"]
+        handle_delete_preset = handlers["handle_delete_preset"]
+        handle_load_run_notes = handlers["handle_load_run_notes"]
+        handle_save_run_notes = handlers["handle_save_run_notes"]
 
         sync_models_btn.click(
             fn=handle_sync_models,
