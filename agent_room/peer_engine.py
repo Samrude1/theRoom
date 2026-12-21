@@ -363,6 +363,8 @@ async def run_peer_room(
                     transcript_turns=transcript_turns,
                     round_num=round_num,
                     total_rounds=config.num_rounds,
+                    context_window_rounds=config.context_window_rounds,
+                    target_words_per_turn=config.target_words_per_turn,
                 )
                 res = await _call_peer(client, config, peer.model_id, msgs, peer.temperature)
                 if res.error:

@@ -145,17 +145,14 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         blackboards_state = gr.State(value={})
         catalog_state = gr.State(value=[])
 
-        with gr.Row():
-            gr.HTML(
-                """
-                <div class="ar-header">
-                  <h1>Agent Room — Multi-Agent Discussion &amp; Benchmark Lab</h1>
-                  <p>Observe emergent model dynamics, enforce a locked Red Team Challenger, and capture atomic OpenRouter telemetry in SQLite.</p>
-                </div>
-                """,
-                scale=8,
-            )
-            theme_toggle = gr.Checkbox(label="Light Theme", value=False, scale=1)
+        gr.HTML(
+            """
+            <div class="ar-header">
+              <h1>Agent Room — Multi-Agent Discussion &amp; Benchmark Lab</h1>
+              <p>Observe emergent model dynamics, enforce a locked Red Team Challenger, and capture atomic OpenRouter telemetry in SQLite.</p>
+            </div>
+            """
+        )
 
         sticky_header_kwargs: dict[str, Any] = {"value": render_run_header(None)}
         if "js_on_load" in inspect.signature(gr.HTML.__init__).parameters:
@@ -179,6 +176,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         room_mode = t1["room_mode"]
         team_config_group = t1["team_config_group"]
         team_models_group = t1["team_models_group"]
+        team_run_opts_group = t1["team_run_opts_group"]
         peer_config_group = t1["peer_config_group"]
         peer_1_name = t1["peer_1_name"]
         peer_1_perspective = t1["peer_1_perspective"]
@@ -575,9 +573,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         handle_load_run_notes = handlers["handle_load_run_notes"]
         handle_save_run_notes = handlers["handle_save_run_notes"]
 
-        def handle_room_mode_change(selected_mode: str) -> tuple[Any, Any, Any]:
+        def handle_room_mode_change(selected_mode: str) -> tuple[Any, Any, Any, Any]:
             is_peer = selected_mode == "peer"
             return (
+                gr.update(visible=not is_peer),
                 gr.update(visible=not is_peer),
                 gr.update(visible=not is_peer),
                 gr.update(visible=is_peer),
@@ -787,7 +786,12 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         room_mode.change(
             fn=handle_room_mode_change,
             inputs=[room_mode],
-            outputs=[team_config_group, team_models_group, peer_config_group],
+            outputs=[
+                team_config_group,
+                team_models_group,
+                team_run_opts_group,
+                peer_config_group,
+            ],
         )
 
         _all_model_dropdowns = [
@@ -880,12 +884,6 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 peer_summary_view,
             ],
             show_progress="hidden",
-        )
-        theme_toggle.change(
-            fn=None,
-            inputs=[theme_toggle],
-            outputs=[],
-            js="(v) => { document.body.classList.toggle('ar-light-theme', !!v); }",
         )
         turn_filter.change(
             fn=handle_filter_turns,

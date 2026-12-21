@@ -142,3 +142,38 @@ async def test_peer_room_blind_opening_shuffled_orders_summary_and_attribution(
     assert len(build_agent_latency_chart(turn_objs).data) > 0
     assert not build_agent_summary_table(turn_objs).empty
     assert not build_iteration_summary_table(turn_objs).empty
+
+
+def test_peer_anchored_sliding_window_and_word_target() -> None:
+    from peer_prompts import build_round_robin_messages, format_peer_transcript
+
+    turns = [
+        (1, "Alpha", "R1 alpha thesis"),
+        (1, "Beta", "R1 beta thesis"),
+        (2, "Alpha", "R2 old detail"),
+        (3, "Beta", "R3 old detail"),
+        (4, "Alpha", "R4 recent detail"),
+        (5, "Beta", "R5 latest detail"),
+    ]
+    windowed = format_peer_transcript(turns, context_window_rounds=2)
+    assert "R1 alpha thesis" in windowed
+    assert "R1 beta thesis" in windowed
+    assert "R2 old detail" not in windowed
+    assert "R3 old detail" not in windowed
+    assert "Rounds 2–3 omitted" in windowed
+    assert "R4 recent detail" in windowed
+    assert "R5 latest detail" in windowed
+
+    msgs = build_round_robin_messages(
+        topic="Does free will exist?",
+        context="",
+        peer=PeerAgentConfig(name="Alpha", model_id="m/a"),
+        all_peer_names=["Alpha", "Beta"],
+        transcript_turns=turns,
+        round_num=6,
+        total_rounds=10,
+        context_window_rounds=2,
+        target_words_per_turn=200,
+    )
+    assert "~200 words" in msgs[0]["content"]
+    assert "Rounds 2–3 omitted" in msgs[1]["content"]

@@ -25,12 +25,37 @@ def _format_topic_block(topic: str, context: str = "") -> str:
 def format_peer_transcript(
     turns: Sequence[tuple[int, str, str]],
     max_chars_per_turn: int = MAX_CONTEXT_CHARS_PER_TURN,
+    context_window_rounds: int | None = None,
 ) -> str:
-    """Format ``(round_num, agent_name, text)`` entries as a clean readable transcript."""
+    """Format ``(round_num, agent_name, text)`` entries with an optional anchored sliding window.
+
+    When ``context_window_rounds`` is set, Round 1 (Blind Openings) is always kept pinned
+    alongside the most recent ``context_window_rounds`` rounds so prompt size stays bounded.
+    """
     if not turns:
         return "(No messages yet.)"
+
+    round_nums = sorted({r for r, _n, _t in turns})
+    omitted_rounds: list[int] = []
+    if context_window_rounds is not None and len(round_nums) > context_window_rounds + 1:
+        recent_cutoff = round_nums[-context_window_rounds]
+        keep_rounds = {1} | {r for r in round_nums if r >= recent_cutoff}
+        omitted_rounds = [r for r in round_nums if r not in keep_rounds]
+    else:
+        keep_rounds = set(round_nums)
+
     lines: list[str] = []
+    inserted_omission = False
     for round_num, agent_name, text in turns:
+        if round_num not in keep_rounds:
+            if not inserted_omission and omitted_rounds:
+                lo, hi = omitted_rounds[0], omitted_rounds[-1]
+                span = f"Round {lo}" if lo == hi else f"Rounds {lo}–{hi}"
+                lines.append(
+                    f"_({span} omitted via anchored sliding window to bound token growth.)_"
+                )
+                inserted_omission = True
+            continue
         label = "Round 1 — Blind Opening" if round_num == 1 else f"Round {round_num}"
         lines.append(f"### [{label}] {agent_name}\n{_truncate(text, max_chars_per_turn)}")
     return "\n\n".join(lines)
@@ -72,6 +97,8 @@ def build_round_robin_messages(
     transcript_turns: Sequence[tuple[int, str, str]],
     round_num: int,
     total_rounds: int,
+    context_window_rounds: int | None = 2,
+    target_words_per_turn: int = 250,
 ) -> list[dict[str, str]]:
     """Build Round 2..N peer prompt encouraging honest engagement without forced consensus."""
     others = [name for name in all_peer_names if name != peer.name]
@@ -87,11 +114,13 @@ def build_round_robin_messages(
         "- Engage directly with specific claims made by other participants (by name).\n"
         "- Anti-sycophancy: avoid empty flattery or polite agreement purely for harmony.\n"
         "- Consensus is NOT required or rewarded. It is completely valid to disagree all the way to the end.\n"
-        "- If you remain unconvinced, say so clearly and explain why. If an argument genuinely changed your view, explain exactly what shifted it."
+        "- If you remain unconvinced, say so clearly and explain why. If an argument genuinely changed your view, explain exactly what shifted it.\n"
+        f"- Length: aim for ~{target_words_per_turn} words. Make one sharp, substantive point and do not re-summarize earlier rounds."
     )
     user_prompt = (
         f"{_format_topic_block(topic, context)}\n\n---\n\n"
-        f"## DISCUSSION SO FAR\n{format_peer_transcript(transcript_turns)}\n\n---\n\n"
+        f"## DISCUSSION SO FAR\n"
+        f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds)}\n\n---\n\n"
         f"It is **Round {round_num} of {total_rounds}**. You are **{peer.name}**.\n"
         f"Other participants: {', '.join(others)}.\n"
         "Respond directly to the discussion above in natural English."

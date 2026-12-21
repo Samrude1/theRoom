@@ -202,6 +202,8 @@ class PeerRunConfig(BaseModel):
     random_seed: int | None = None
     summarizer_model_id: str
     enable_attribution_check: bool = False
+    context_window_rounds: int | None = Field(default=2, ge=1, le=20)
+    target_words_per_turn: int = Field(default=250, ge=50, le=2000)
     max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
     max_output_tokens: int | None = Field(default=None, ge=1)
 

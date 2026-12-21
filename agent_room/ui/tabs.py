@@ -227,30 +227,32 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                         value=False,
                     )
 
-                with gr.Row():
-                    max_iterations = gr.Slider(
-                        label="Iterations",
-                        minimum=1,
-                        maximum=MAX_ITERATIONS_LIMIT,
-                        step=1,
-                        value=DEFAULT_MAX_ITERATIONS,
+                team_run_opts_group = gr.Group(visible=True)
+                with team_run_opts_group:
+                    with gr.Row():
+                        max_iterations = gr.Slider(
+                            label="Iterations",
+                            minimum=1,
+                            maximum=MAX_ITERATIONS_LIMIT,
+                            step=1,
+                            value=DEFAULT_MAX_ITERATIONS,
+                        )
+                        repeat_runs = gr.Slider(
+                            label="Repeat Runs (Consistency)",
+                            minimum=1,
+                            maximum=5,
+                            step=1,
+                            value=1,
+                        )
+                    early_stopping = gr.Checkbox(
+                        label="Early Stopping (Team Room only: APPROVE, severity <= 2, no open issues)",
+                        value=False,
                     )
-                    max_budget_usd = gr.Number(
-                        label="Budget Cap (USD)",
-                        value=DEFAULT_MAX_BUDGET_USD,
-                        minimum=0.0,
-                        precision=4,
-                    )
-                    repeat_runs = gr.Slider(
-                        label="Repeat Runs (Consistency)",
-                        minimum=1,
-                        maximum=5,
-                        step=1,
-                        value=1,
-                    )
-                early_stopping = gr.Checkbox(
-                    label="Early Stopping (stop if Challenger returns APPROVE and severity <= 1)",
-                    value=False,
+                max_budget_usd = gr.Number(
+                    label="Budget Cap (USD)",
+                    value=DEFAULT_MAX_BUDGET_USD,
+                    minimum=0.0,
+                    precision=4,
                 )
 
                 with gr.Row():
@@ -317,6 +319,7 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
         "room_mode": room_mode,
         "team_config_group": team_config_group,
         "team_models_group": team_models_group,
+        "team_run_opts_group": team_run_opts_group,
         "peer_config_group": peer_config_group,
         "peer_1_name": peer_1_name,
         "peer_1_perspective": peer_1_perspective,
