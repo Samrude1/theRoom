@@ -117,6 +117,7 @@ def build_markdown_report(details: dict[str, Any], include_transcript: bool = Fa
         severity_line = "No Challenger evaluation was recorded."
 
     top_issues = sorted(open_issues, key=_issue_severity, reverse=True)[:3]
+    top_sev = _issue_severity(top_issues[0]) if top_issues else 0
     slowest = max(llm_turns, key=lambda t: float(t.get("latency_ms") or 0.0), default=None)
 
     tldr = [
@@ -124,7 +125,7 @@ def build_markdown_report(details: dict[str, Any], include_transcript: bool = Fa
         f"- **Cost and size:** ${total_cost:.4f}, {total_tokens:,} tokens, "
         f"{_fmt_duration(call_time_ms)} of total model call time.",
         f"- **Open issues at the end:** {len(open_issues)}"
-        + (f" (highest severity {_issue_severity(top_issues[0]) or '?'}/5)." if top_issues else "."),
+        + (f" (highest severity {top_sev}/5)." if top_sev > 0 else "."),
     ]
     if top_issues:
         tldr.append("- **Top open issues:**\n" + "\n".join(f"  - {i}" for i in top_issues))
@@ -254,7 +255,7 @@ def build_markdown_report(details: dict[str, Any], include_transcript: bool = Fa
                 f"<summary>Iter {t.get('iteration')} · {_cell(t.get('agent_name'))} "
                 f"({_cell(t.get('role'))}, {_cell(t.get('model_id'))})</summary>",
                 "",
-                _demote_headings(str(t.get("raw_output", "")).strip(), levels=3),
+                _demote_headings(str(t.get("raw_output", "")).strip(), levels=1),
                 "",
                 "</details>",
                 "",

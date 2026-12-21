@@ -407,32 +407,38 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     compare_col_2 = gr.HTML(value="", visible=False)
                     compare_col_3 = gr.HTML(value="", visible=False)
 
-                gr.Markdown("### Raw Data Export")
+                gr.Markdown("### Export Run Data")
+                export_run_selector = gr.Dropdown(
+                    label="1. Choose Saved Run",
+                    choices=initial_choices,
+                )
                 with gr.Row():
-                    export_run_selector = gr.Dropdown(
-                        label="Run to Export",
-                        choices=initial_choices,
+                    export_format = gr.Radio(
+                        label="2. Choose Format",
+                        choices=[
+                            ("Markdown Report (TL;DR + Summary)", "md"),
+                            ("Spreadsheet (CSV)", "csv"),
+                            ("Raw Log (JSONL)", "jsonl"),
+                        ],
+                        value="md",
                         scale=4,
                     )
-                    export_include_text = gr.Checkbox(
-                        label="Include message text (CSV / MD)",
-                        value=False,
-                        scale=1,
-                    )
-                    export_include_reasoning = gr.Checkbox(
-                        label="Include reasoning (CSV)",
-                        value=False,
-                        scale=1,
-                    )
-                    export_eu_csv = gr.Checkbox(
-                        label="EU/Finnish CSV (; + ,)",
-                        value=False,
-                        scale=1,
-                    )
-                    export_md_btn = gr.Button("Export Report (MD)", variant="primary", scale=1)
-                    export_csv_btn = gr.Button("Export CSV", scale=1)
-                    export_jsonl_btn = gr.Button("Export JSONL", scale=1)
-                export_file = gr.File(label="Download Export")
+                    export_btn = gr.Button("Export", variant="primary", scale=1)
+                with gr.Accordion("Export Options (Full Text, Reasoning, EU/Finnish CSV)", open=False):
+                    with gr.Row():
+                        export_include_text = gr.Checkbox(
+                            label="Include full discussion text (MD / CSV)",
+                            value=False,
+                        )
+                        export_include_reasoning = gr.Checkbox(
+                            label="Include model reasoning (CSV)",
+                            value=False,
+                        )
+                        export_eu_csv = gr.Checkbox(
+                            label="EU / Finnish CSV (; delimiter, comma decimals)",
+                            value=False,
+                        )
+                export_file = gr.File(label="Click to Download", visible=False)
                 export_status = gr.Markdown("")
 
                 gr.Markdown("### Run Notes & Tags")
@@ -853,9 +859,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             include_text: bool = False,
             include_reasoning: bool = False,
             eu_locale: bool = False,
-        ) -> tuple[str | None, str]:
+        ) -> tuple[Any, str]:
             if not run_id:
-                return None, "_Select a run to export._"
+                return gr.update(visible=False), "_Choose a saved run first._"
             try:
                 if fmt == "csv":
                     path = store.export_run_csv(
@@ -868,9 +874,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     path = store.export_run_markdown(run_id, include_transcript=include_text)
                 else:
                     path = store.export_run_jsonl(run_id)
-                return path, f"Exported {fmt.upper()}: `{path}`"
+                return gr.update(value=path, visible=True), f"Ready to download ({fmt.upper()}): `{path}`"
             except Exception as exc:
-                return None, f"Export failed: {exc}"
+                return gr.update(visible=False), f"Export failed: {exc}"
 
         def handle_compare_change(selected_ids: list[str] | None) -> tuple[Any, ...]:
             ids = selected_ids or []
@@ -1141,19 +1147,17 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             inputs=[replay_run_selector, replay_slider],
             outputs=[replay_feed],
         )
-        export_csv_btn.click(
-            fn=lambda rid, inc, reas, eu: handle_export(rid, "csv", bool(inc), bool(reas), bool(eu)),
-            inputs=[export_run_selector, export_include_text, export_include_reasoning, export_eu_csv],
-            outputs=[export_file, export_status],
-        )
-        export_md_btn.click(
-            fn=lambda rid, inc: handle_export(rid, "md", bool(inc)),
-            inputs=[export_run_selector, export_include_text],
-            outputs=[export_file, export_status],
-        )
-        export_jsonl_btn.click(
-            fn=lambda rid: handle_export(rid, "jsonl"),
-            inputs=[export_run_selector],
+        export_btn.click(
+            fn=lambda rid, fmt, inc, reas, eu: handle_export(
+                rid, fmt or "md", bool(inc), bool(reas), bool(eu)
+            ),
+            inputs=[
+                export_run_selector,
+                export_format,
+                export_include_text,
+                export_include_reasoning,
+                export_eu_csv,
+            ],
             outputs=[export_file, export_status],
         )
         save_preset_btn.click(

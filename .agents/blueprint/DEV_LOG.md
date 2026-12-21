@@ -64,3 +64,17 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **Git & Release**:
   - Updated `README.md` to match the modular layout and pytest config.
   - Pushed commits `8860a11` (initial scaffold), `1e01a62` (modular refactor & security hardening), and `bd36405` (live OpenRouter model catalog) to `origin/main`.
+
+
+---
+
+### 2026-12-21 — UI Overhaul (P1–P3), Markdown Report & EU CSV Export
+- **Live Room & Markdown**:
+  - Added sanitized `markdown-it-py` HTML rendering in `agent_room/ui/renderers.py` (`_normalize_markdown()` strips stray `**` on headings) and `show_progress="hidden"` with animated running clock SVG + `Thinking...` / `Processing...` cards and live client-side elapsed timer.
+  - Added sticky run header with budget progress bar, turn role filter, Jump to latest, collapsible long turns, red error cards, Blackboard diff view, Config Presets (`presets` table), Repeat Runs (1–5), `Ctrl+Enter`/`Esc` shortcuts, and Light Theme toggle.
+- **Analytics, Compare & Exports**:
+  - Added Per-Agent Summary, Per-Iteration Breakdown, Challenger Issue Tracker, weighted `Score` + `🏆 Winner` banner, `Cost / Sev ↓`, multi-metric Radar chart, editable Run Notes & Tags, and turn-by-turn Replay slider.
+  - Created `agent_room/report.py` for deterministic **Export Report (MD)** with TL;DR; rounded CSV exports (`utf-8-sig`, separate `Include reasoning`, and **EU/Finnish CSV `; + ,`** locale option).
+- **Verification**:
+  - `pytest -c agent_room\pytest.ini agent_room\tests\test_smoke.py -v`: **13 passed** (0 warnings).
+  - Pushed commits `a421123` and `eef826c` to `origin/main`.
