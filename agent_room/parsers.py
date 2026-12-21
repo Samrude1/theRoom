@@ -106,6 +106,37 @@ def parse_challenger_evaluation(raw_output: str) -> ChallengerEvaluation:
     )
 
 
+def _extract_fallback_summary(raw_output: str, iteration: int) -> str:
+    """Return a clean human-readable fallback summary when synthesis JSON is broken."""
+    cleaned = raw_output.strip()
+    if not cleaned:
+        return f"⚠️ Structured synthesis JSON was empty for iteration {iteration} (previous Blackboard kept)."
+
+    # If JSON was truncated mid-stream, try to recover the readable "summary" field.
+    match = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', cleaned, flags=re.DOTALL)
+    if match:
+        try:
+            recovered = json.loads(f'"{match.group(1)}"').strip()
+        except json.JSONDecodeError:
+            recovered = match.group(1).strip()
+        if recovered:
+            return (
+                f"⚠️ _Structured synthesis JSON was incomplete/malformed "
+                f"(previous Blackboard kept)._\n\n{recovered}"
+            )
+
+    # Avoid dumping raw/truncated JSON braces into the Live Discussion card.
+    if cleaned.startswith(("```", "{")):
+        return (
+            f"⚠️ Structured synthesis JSON for iteration {iteration} was malformed or truncated "
+            "(previous Blackboard kept)."
+        )
+    return (
+        f"⚠️ _Structured synthesis JSON was malformed (previous Blackboard kept)._\n\n"
+        f"{cleaned[:600]}"
+    )
+
+
 def parse_leader_synthesis(
     raw_output: str,
     iteration: int,
@@ -146,10 +177,7 @@ def parse_leader_synthesis(
 
     fallback_bb = previous_board.model_copy(update={"iteration": iteration})
     return LeaderSynthesis(
-        summary=(
-            raw_output.strip()[:600]
-            or f"Completed iteration {iteration} (unstructured synthesis)."
-        ),
+        summary=_extract_fallback_summary(raw_output, iteration),
         blackboard=fallback_bb,
         parse_ok=False,
     )

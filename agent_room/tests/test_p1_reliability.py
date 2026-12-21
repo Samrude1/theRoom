@@ -166,6 +166,13 @@ def test_parsers_flag_malformed_json_and_preserve_blackboard() -> None:
     assert bad_synth.blackboard.current_solution == "Keep this valid solution."
     assert bad_synth.blackboard.open_issues == ["Issue A"]
 
+    truncated_json = '```json\n{\n  "summary": "Recovered summary text.",\n  "blackboard"'
+    trunc_synth = parse_leader_synthesis(truncated_json, iteration=2, previous_board=prev)
+    assert trunc_synth.parse_ok is False
+    assert "Recovered summary text." in trunc_synth.summary
+    assert "```json" not in trunc_synth.summary
+    assert trunc_synth.blackboard.current_solution == "Keep this valid solution."
+
     report_md = build_markdown_report(
         {
             "run": {
