@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import html as _html
+import logging
 from typing import Any
 
 import gradio as gr
+
+_LOGGER = logging.getLogger(__name__)
 
 from model_catalog import (
     OpenRouterModel,
@@ -54,96 +58,6 @@ def dropdown_update_preserving_value(
             value=current_value,
         )
     return gr.update(choices=choices, value=current_value)
-
-
-def apply_catalog_filter(
-    models: list[OpenRouterModel],
-    filter_mode: str,
-    cur_leader: str,
-    cur_w1: str,
-    cur_w2: str,
-    cur_chal: str,
-    status_prefix: str = "",
-    search_query: str = "",
-) -> tuple[Any, ...]:
-    """Filter an OpenRouter model catalog and build dropdown updates."""
-    filtered = filter_models(models, mode=filter_mode, search_query=search_query)
-    choices = format_model_choices(filtered)
-    mode_label = _FILTER_LABELS.get(filter_mode, filter_mode)
-    query_note = f", search: `{search_query.strip()}`" if (search_query or "").strip() else ""
-    status_msg = (
-        f"{status_prefix}Showing **{len(filtered)}** of **{len(models)}** chat models "
-        f"(filter: _{mode_label}_{query_note}; `:batch` & non-text models hidden)."
-    )
-    return (
-        dropdown_update_preserving_value(choices, cur_leader),
-        dropdown_update_preserving_value(choices, cur_w1),
-        dropdown_update_preserving_value(choices, cur_w2),
-        dropdown_update_preserving_value(choices, cur_chal),
-        [m.to_dict() for m in models],
-        status_msg,
-    )
-
-
-async def handle_sync_models(
-    filter_mode: str,
-    cur_leader: str,
-    cur_w1: str,
-    cur_w2: str,
-    cur_chal: str,
-    search_query: str = "",
-) -> tuple[Any, ...]:
-    """Fetch the live OpenRouter model catalog and apply the active filter."""
-    try:
-        models = await fetch_openrouter_models()
-    except Exception as exc:
-        return (
-            gr.update(),
-            gr.update(),
-            gr.update(),
-            gr.update(),
-            gr.update(),
-            f"_Failed to sync OpenRouter models: {type(exc).__name__}: {exc}_",
-        )
-    if not models:
-        return (
-            gr.update(),
-            gr.update(),
-            gr.update(),
-            gr.update(),
-            [],
-            "_OpenRouter returned an empty model list._",
-        )
-    return apply_catalog_filter(
-        models,
-        filter_mode,
-        cur_leader,
-        cur_w1,
-        cur_w2,
-        cur_chal,
-        status_prefix="Synced live catalog — ",
-        search_query=search_query,
-    )
-
-
-async def handle_filter_models(
-    filter_mode: str,
-    raw_catalog: list[dict[str, Any]] | None,
-    cur_leader: str,
-    cur_w1: str,
-    cur_w2: str,
-    cur_chal: str,
-    search_query: str = "",
-) -> tuple[Any, ...]:
-    """Filter the cached OpenRouter model list, syncing first if empty."""
-    if not raw_catalog:
-        return await handle_sync_models(
-            filter_mode, cur_leader, cur_w1, cur_w2, cur_chal, search_query
-        )
-    models = [OpenRouterModel.from_dict(item) for item in raw_catalog]
-    return apply_catalog_filter(
-        models, filter_mode, cur_leader, cur_w1, cur_w2, cur_chal, search_query=search_query
-    )
 
 
 async def handle_sync_models_all(
@@ -246,8 +160,9 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             )
         details = store.get_run_details(run_id)
         if not details:
+            safe_id = _html.escape(str(run_id))
             return (
-                f'<div class="ar-chip" style="margin-bottom:8px;">Run <code>{run_id}</code> not found.</div>',
+                f'<div class="ar-chip" style="margin-bottom:8px;">Run <code>{safe_id}</code> not found.</div>',
                 render_kpi_cards(None),
                 build_tokens_chart([]),
                 build_pulse_or_peer_chart([]),
@@ -331,7 +246,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         try:
             png_path = store.export_run_report_png(run_id)
             return gr.update(value=png_path, visible=True)
-        except Exception:
+        except Exception as exc:
+            _LOGGER.warning("PNG report generation failed for run %s: %s", run_id, exc)
             return gr.update(visible=False)
 
     def handle_refresh_runs() -> tuple[Any, Any, Any, Any]:

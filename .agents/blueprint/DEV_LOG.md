@@ -176,3 +176,19 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Added **Model Card Benchmark Leaderboard** accordion to Tab 3 (`ui/{charts,tabs,handlers}.py`, `app.py`).
   - Added `agent_room/tests/test_benchmarks.py` (5 tests).
   - Verified `compileall` clean, `pytest`: **34 passed in 14.89s** (0 warnings), and `bench_runner.py --dry-run --preset homogenous_ab --tests T3,T1,T5 --repeats 1` exit 0.
+
+
+---
+
+### 2026-12-22 — Security Audit, Code Review & Optimization Pass
+- **Security (`/security`)**:
+  - Fixed `LOW-04` (`html.escape` on not-found `run_id` banner in `ui/handlers.py`) and `LOW-05` (`fmt in {"png", "svg"}` allowlist in `telemetry.py:export_run_report_png`). Updated `SECURITY_AUDIT.md`.
+- **Code Review (`/review`)**:
+  - Created `.agents/blueprint/CODE_REVIEW.md` with graded scorecard and prioritized findings.
+- **Optimization (`/optimize`)**:
+  - Extracted `agent_room/ui/compare_charts.py` from `agent_room/ui/charts.py` (`986 → 575` lines) with backward-compatible re-exports.
+  - Added single-query `TelemetryStore.get_model_telemetry_turns()` eliminating N+1 SQLite reads in `build_benchmark_leaderboard_table()`.
+  - Replaced silent `except Exception:` blocks in `telemetry.py` and `ui/handlers.py` with `logging.warning(...)`.
+  - Removed 87 lines of dead legacy 4-dropdown catalog handlers in `ui/handlers.py`.
+  - Added mocked tests for `rescore_blind_judge()`, `rescore_ground_truth()`, and `rescore_summarizer_compare()` in `test_benchmarks.py`.
+  - Verified `compileall` clean and `pytest`: **35 passed in 13.70s** (0 warnings).

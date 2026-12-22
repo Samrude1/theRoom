@@ -241,3 +241,89 @@ def test_anonymize_transcript_and_leaderboard(tmp_path: Path) -> None:
     anon, mapping = anonymize_transcript(store.get_run_details("lb1")["turns"], seed=7)
     assert "Thinker A" not in anon
     assert set(mapping.values()) == {"Thinker A"}
+
+
+@pytest.mark.asyncio
+async def test_bench_rescore_modes_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import bench_rescore
+
+    suite = load_suite(DEFAULT_SUITE_PATH)
+    store = TelemetryStore(db_path=tmp_path / "rs.db", exports_dir=tmp_path / "exports")
+    cfg = PeerRunConfig(
+        run_id="rs1",
+        name="Rescore Peer",
+        topic="Moon base?",
+        peers=[
+            PeerAgentConfig(name="Thinker A", model_id="m/a"),
+            PeerAgentConfig(name="Thinker B", model_id="m/b"),
+        ],
+        num_rounds=2,
+        summarizer_model_id="m/scribe",
+    )
+    store.save_peer_run(cfg, status="completed")
+    store.save_turn(
+        TurnRecord(
+            run_id="rs1",
+            iteration=1,
+            turn_index=0,
+            agent_name="Thinker A",
+            role="peer",
+            model_id="m/a",
+            raw_output="Water ISRU first.",
+            prompt_tokens=20,
+            completion_tokens=10,
+            cost_usd=0.0001,
+            latency_ms=100.0,
+            phase="blind_opening",
+        )
+    )
+    store.save_turn(
+        TurnRecord(
+            run_id="rs1",
+            iteration=1,
+            turn_index=1,
+            agent_name="Thinker B",
+            role="peer",
+            model_id="m/b",
+            raw_output="Earth resupply first.",
+            prompt_tokens=20,
+            completion_tokens=10,
+            cost_usd=0.0001,
+            latency_ms=100.0,
+            phase="blind_opening",
+        )
+    )
+
+    async def fake_call(_client: Any, _model_id: str, messages: list[dict[str, str]], **_kw: Any) -> LLMCallResult:
+        sys_txt = messages[0]["content"]
+        if "blind benchmark judge" in sys_txt:
+            content = json.dumps({"winner": "Agent X", "scores": {"Agent X": {"concreteness": 4, "anti_sycophancy": 4, "instruction_fidelity": 5, "reasoning_efficiency": 4}}, "key_failures": [], "abstention_note": None})
+        elif "strict technical evaluator" in sys_txt:
+            content = json.dumps({"required_caught": 3, "required_total": 3, "bonus_caught": 1, "false_positive_trap_triggered": False, "notes": []})
+        elif "narrow accuracy check" in sys_txt:
+            content = '{"accurate": true, "note": null}'
+        else:
+            content = "## 1. Core of the Discussion\nISRU vs resupply."
+        return LLMCallResult(content=content, prompt_tokens=10, completion_tokens=10, cost_usd=0.0001, latency_ms=50.0)
+
+    monkeypatch.setattr(bench_rescore, "call_openrouter", fake_call)
+
+    judge_out = await bench_rescore.rescore_blind_judge(store, "rs1", suite, client=object())
+    assert judge_out["parse_ok"] is True
+    assert judge_out["judgment"]["winner"] == "Agent X"
+
+    gt_out = await bench_rescore.rescore_ground_truth(
+        store, "rs1", "T6_code_debug_asyncio_team", suite, client=object()
+    )
+    assert gt_out["parse_ok"] is True
+    assert gt_out["result"]["false_positive_trap_triggered"] is False
+
+    sum_out = await bench_rescore.rescore_summarizer_compare(
+        store, "rs1", ["m/scribe1", "m/scribe2"], suite, client=object()
+    )
+    assert len(sum_out) == 2
+    assert all(r["flagged_count"] == 0 for r in sum_out)
+    assert len(store.get_bench_scores_for_run("rs1")) == 4

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import re
 import sqlite3
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 
 from config import DB_PATH, EXPORTS_DIR
 from schemas import BlackboardState, PeerRunConfig, RunConfig, TurnRecord, utc_now_iso
+
+_LOGGER = logging.getLogger(__name__)
 
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -454,6 +457,33 @@ class TelemetryStore:
             out.append(item)
         return out
 
+    def get_model_telemetry_turns(
+        self,
+        roles: tuple[str, ...] = ("leader", "worker", "challenger", "peer", "summarizer"),
+    ) -> list[dict[str, Any]]:
+        """Fetch lightweight per-turn telemetry rows across all runs in a single SQL query."""
+        if not roles:
+            return []
+        placeholders = ", ".join("?" for _ in roles)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    model_id,
+                    latency_ms,
+                    cost_usd,
+                    prompt_tokens,
+                    cached_tokens,
+                    completion_tokens,
+                    reasoning_tokens,
+                    finish_reason
+                FROM turns
+                WHERE role IN ({placeholders}) AND model_id != ''
+                """,
+                roles,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def list_bench_scores(self, scorer_type: str | None = None) -> list[dict[str, Any]]:
         """Return all saved bench_scores rows, optionally filtered by scorer_type."""
         with self._connect() as conn:
@@ -740,6 +770,8 @@ class TelemetryStore:
         """Generate a 2x3 diagnostic report chart PNG/SVG for the given run."""
         from report_charts import generate_run_charts
 
+        if fmt not in {"png", "svg"}:
+            raise ValueError(f"Unsupported report chart format: {fmt!r}")
         details = self.get_run_details(run_id)
         if details is None:
             raise ValueError(f"Run not found: {run_id}")
@@ -760,7 +792,8 @@ class TelemetryStore:
         try:
             png_path = Path(self.export_run_report_png(run_id, fmt="png"))
             chart_name = png_path.name
-        except Exception:
+        except Exception as exc:
+            _LOGGER.warning("Failed to generate report chart for run %s: %s", run_id, exc)
             chart_name = None
         out_path.write_text(
             build_markdown_report(

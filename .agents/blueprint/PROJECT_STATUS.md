@@ -32,7 +32,7 @@
 
 ## Verification Summary
 - Virtual environment at `.venv` (`gradio 6.34.0`, `openai 3.74.1`, `pydantic 2.14.4`, `plotly 7.2.0`, `pandas 3.1.2`, `matplotlib 3.11.2`, `python-dotenv 1.2.4`, `pytest 9.2.0`, `pytest-asyncio 1.5.0`).
-- `pytest -c agent_room\pytest.ini agent_room\tests -v`: **34 passed** in `14.89s` (0 warnings).
+- `pytest -c agent_room\pytest.ini agent_room\tests -v`: **35 passed** in `13.70s` (0 warnings).
 - `python -m compileall -q agent_room`: passed (exit 0).
 - GitHub Actions CI: `.github/workflows/ci.yml` added (syntax check + full `pytest` suite).
 - Live OpenRouter `/api/v1/models` sync: **449 models** (25 Free, 230 Cheap, 355 Reasoning).
