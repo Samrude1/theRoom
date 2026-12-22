@@ -115,10 +115,17 @@ _CSV_BASE_COLUMNS = [
     "role",
     "model_short",
     "model_id",
+    "provider",
+    "finish_reason",
+    "random_seed",
+    "wall_clock_s",
     "prompt_tokens",
-    "completion_tokens",
-    "reasoning_tokens",
+    "uncached_prompt_tokens",
     "cached_tokens",
+    "completion_tokens",
+    "visible_output_tokens",
+    "reasoning_tokens",
+    "total_tokens",
     "cost_usd",
     "cum_cost_usd",
     "latency_s",
@@ -179,6 +186,10 @@ class TelemetryStore:
                 conn.execute("ALTER TABLE turns ADD COLUMN phase TEXT")
             if "round_order_index" not in turn_cols:
                 conn.execute("ALTER TABLE turns ADD COLUMN round_order_index INTEGER")
+            if "provider" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN provider TEXT")
+            if "finish_reason" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN finish_reason TEXT")
 
     def update_run_metadata(self, run_id: str, tags: str = "", notes: str = "") -> None:
         """Update editable tags and notes for a saved run."""
@@ -397,8 +408,9 @@ class TelemetryStore:
                     model_id, raw_output, reasoning_content, prompt_tokens,
                     completion_tokens, reasoning_tokens, cached_tokens, cost_usd,
                     latency_ms, tokens_per_sec, challenger_severity,
-                    challenger_verdict, phase, round_order_index, input_messages_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    challenger_verdict, phase, round_order_index, provider,
+                    finish_reason, input_messages_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn.id,
@@ -422,6 +434,8 @@ class TelemetryStore:
                     turn.challenger_verdict,
                     turn.phase,
                     turn.round_order_index,
+                    turn.provider,
+                    turn.finish_reason,
                     input_messages_json,
                 ),
             )
@@ -522,6 +536,7 @@ class TelemetryStore:
             "run": run_dict,
             "turns": turns,
             "blackboards": blackboards,
+            "peer_summary": self.get_peer_summary(run_id),
         }
 
     def _safe_export_path(self, run_id: str, suffix: str) -> Path:
@@ -565,13 +580,28 @@ class TelemetryStore:
         include_reasoning: bool = False,
         eu_locale: bool = False,
     ) -> str:
-        """Export tabular turn telemetry to CSV with rounded numbers and optional text."""
+        """Export tabular turn telemetry to CSV with 9-decimal cost precision and derived columns."""
+        from report import _compute_wall_clock_ms
+
         out_path = self._safe_export_path(run_id, "csv")
         details = self.get_run_details(run_id)
         if details is None:
             raise ValueError(f"Run not found: {run_id}")
 
-        columns = list(_CSV_BASE_COLUMNS)
+        run_row = details["run"]
+        cfg = run_row.get("config") or {}
+        is_peer = (
+            str(run_row.get("room_mode") or "") == "peer"
+            or str(run_row.get("team_mode") or "") == "peer"
+        )
+        random_seed = cfg.get("random_seed") if isinstance(cfg, dict) else None
+        wall_clock_s = _compute_wall_clock_ms(run_row, details["turns"]) / 1000.0
+
+        columns = [
+            col
+            for col in _CSV_BASE_COLUMNS
+            if not (is_peer and col in {"challenger_severity", "challenger_verdict"})
+        ]
         if include_text:
             columns.extend(_CSV_TEXT_COLUMNS)
         if include_reasoning:
@@ -598,11 +628,22 @@ class TelemetryStore:
                 latency_ms = float(turn.get("latency_ms") or 0.0)
                 tps = float(turn.get("tokens_per_sec") or 0.0)
                 model_id = str(turn.get("model_id") or "")
+                p_tok = int(turn.get("prompt_tokens") or 0)
+                c_tok = int(turn.get("completion_tokens") or 0)
+                r_tok = int(turn.get("reasoning_tokens") or 0)
+                ca_tok = int(turn.get("cached_tokens") or 0)
                 row_data: dict[str, Any] = {
                     **turn,
                     "model_short": model_id.split("/", 1)[-1] if model_id else "",
-                    "cost_usd": _fmt(cost, 6),
-                    "cum_cost_usd": _fmt(cum_cost, 6),
+                    "provider": turn.get("provider") or "",
+                    "finish_reason": turn.get("finish_reason") or "",
+                    "random_seed": random_seed if random_seed is not None else "",
+                    "wall_clock_s": _fmt(wall_clock_s, 2),
+                    "uncached_prompt_tokens": max(0, p_tok - ca_tok),
+                    "visible_output_tokens": max(0, c_tok - r_tok),
+                    "total_tokens": p_tok + c_tok,
+                    "cost_usd": _fmt(cost, 9),
+                    "cum_cost_usd": _fmt(cum_cost, 9),
                     "latency_s": _fmt(latency_ms / 1000.0, 2),
                     "latency_ms": _fmt(latency_ms, 1),
                     "tokens_per_sec": _fmt(tps, 1),
@@ -612,16 +653,38 @@ class TelemetryStore:
                 writer.writerow(sanitized_row)
         return str(out_path)
 
+    def export_run_report_png(self, run_id: str, fmt: str = "png") -> str:
+        """Generate a 2x3 diagnostic report chart PNG/SVG for the given run."""
+        from report_charts import generate_run_charts
+
+        details = self.get_run_details(run_id)
+        if details is None:
+            raise ValueError(f"Run not found: {run_id}")
+        csv_path = self.export_run_csv(run_id)
+        out_path = self._safe_export_path(run_id, f"report.{fmt}")
+        title = str(details["run"].get("name") or run_id)
+        return generate_run_charts(csv_path, out_path=str(out_path), fmt=fmt, title=title)
+
     def export_run_markdown(self, run_id: str, include_transcript: bool = False) -> str:
-        """Export a human-readable Markdown report with a TL;DR at the top."""
+        """Export a human-readable Markdown report with a TL;DR and embedded telemetry chart."""
         from report import build_markdown_report
 
         out_path = self._safe_export_path(run_id, "md")
         details = self.get_run_details(run_id)
         if details is None:
             raise ValueError(f"Run not found: {run_id}")
+        chart_name: str | None = None
+        try:
+            png_path = Path(self.export_run_report_png(run_id, fmt="png"))
+            chart_name = png_path.name
+        except Exception:
+            chart_name = None
         out_path.write_text(
-            build_markdown_report(details, include_transcript=include_transcript),
+            build_markdown_report(
+                details,
+                include_transcript=include_transcript,
+                chart_image_name=chart_name,
+            ),
             encoding="utf-8",
         )
         return str(out_path)

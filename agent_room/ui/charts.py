@@ -95,41 +95,70 @@ def empty_figure(title: str, note: str = "Start a run in Live Room to populate t
     return fig
 
 
+def _display_stage(turn: TurnRecord) -> tuple[int, Any]:
+    """Return ``(sort_order, label)`` separating Summary & Attribution from peer rounds."""
+    phase = turn.phase or ""
+    if phase == "summary":
+        return (10_000, "Summary")
+    if phase == "attribution_check":
+        return (20_000, "Attribution")
+    if turn.role == "peer" or phase in {"blind_opening", "round_robin"}:
+        return (turn.iteration, f"R{turn.iteration}")
+    return (turn.iteration, int(turn.iteration))
+
+
 def build_tokens_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Stacked bar chart of Input, Output, and Reasoning tokens per iteration."""
+    """Stacked bar chart of mutually exclusive token segments per stage/iteration."""
     llm_turns = [t for t in turns if t.role in _LLM_ROLES]
     if not llm_turns:
         return empty_figure("Tokens per Iteration")
 
-    df = pd.DataFrame([t.model_dump() for t in llm_turns])
+    rows: list[dict[str, Any]] = []
+    for t in llm_turns:
+        sort_order, label = _display_stage(t)
+        uncached_in = max(0, t.prompt_tokens - t.cached_tokens)
+        visible_out = max(0, t.completion_tokens - t.reasoning_tokens)
+        rows.append(
+            {
+                "sort_order": sort_order,
+                "stage": label,
+                "uncached_input": uncached_in,
+                "cached_tokens": t.cached_tokens,
+                "visible_output": visible_out,
+                "reasoning_tokens": t.reasoning_tokens,
+            }
+        )
+    df = pd.DataFrame(rows)
     grouped = (
-        df.groupby("iteration", as_index=False)[
-            ["prompt_tokens", "completion_tokens", "reasoning_tokens", "cached_tokens"]
+        df.groupby(["sort_order", "stage"], as_index=False)[
+            ["uncached_input", "cached_tokens", "visible_output", "reasoning_tokens"]
         ]
         .sum()
-        .sort_values("iteration")
+        .sort_values("sort_order")
     )
     fig = go.Figure()
     series = [
-        ("prompt_tokens", "Input", "#38bdf8"),
-        ("completion_tokens", "Output", "#a78bfa"),
-        ("reasoning_tokens", "Reasoning", "#f59e0b"),
+        ("uncached_input", "Uncached Input", "#38bdf8"),
+        ("visible_output", "Visible Output", "#a78bfa"),
     ]
     if grouped["cached_tokens"].sum() > 0:
-        series.append(("cached_tokens", "Cached", "#22c55e"))
+        series.insert(1, ("cached_tokens", "Cached Input", "#22c55e"))
+    if grouped["reasoning_tokens"].sum() > 0:
+        series.append(("reasoning_tokens", "Reasoning", "#f59e0b"))
     for col, label, color in series:
-        fig.add_bar(x=grouped["iteration"], y=grouped[col], name=label, marker_color=color)
+        fig.add_bar(x=grouped["stage"], y=grouped[col], name=label, marker_color=color)
 
+    is_peer = any(t.role == "peer" for t in llm_turns)
     layout = {
         **PLOTLY_LAYOUT_BASE,
         "legend": {**PLOTLY_LAYOUT_BASE["legend"], "traceorder": "reversed"},
     }
     fig.update_layout(
-        title="Tokens per Iteration",
+        title="Tokens per Stage" if is_peer else "Tokens per Iteration",
         barmode="stack",
-        xaxis_title="Iteration",
+        xaxis_title="Stage" if is_peer else "Iteration",
         yaxis_title="Tokens",
-        xaxis={"dtick": 1, "gridcolor": "#1f2937"},
+        xaxis={"type": "category", "gridcolor": "#1f2937"},
         yaxis={"gridcolor": "#1f2937"},
         **layout,
     )
@@ -182,10 +211,10 @@ def build_challenger_pulse_chart(turns: list[TurnRecord]) -> go.Figure:
 
 
 def build_peer_verbosity_chart(turns: list[TurnRecord]) -> go.Figure:
-    """Line+marker chart tracking output tokens per round for each Peer agent."""
+    """Line+marker chart splitting visible output (solid) vs. reasoning (dotted) per Peer round."""
     peer_turns = [t for t in turns if t.role == "peer" and t.phase != "attribution_check"]
     if not peer_turns:
-        return empty_figure("Peer Output Tokens per Round")
+        return empty_figure("Peer Visible Output vs. Reasoning")
 
     fig = go.Figure()
     by_agent: dict[str, list[TurnRecord]] = {}
@@ -195,14 +224,20 @@ def build_peer_verbosity_chart(turns: list[TurnRecord]) -> go.Figure:
     for idx, (agent_name, agent_turns) in enumerate(sorted(by_agent.items())):
         ordered = sorted(agent_turns, key=lambda t: (t.iteration, t.turn_index))
         color = COMPARE_COLORS[idx % len(COMPARE_COLORS)]
+        short_model = _short_model_name(ordered[0].model_id)
+        label = f"{agent_name} ({short_model})"
+        xs = [t.iteration for t in ordered]
+        vis_vals = [max(0, t.completion_tokens - t.reasoning_tokens) for t in ordered]
+        reas_vals = [t.reasoning_tokens for t in ordered]
         fig.add_trace(
             go.Scatter(
-                x=[t.iteration for t in ordered],
-                y=[t.completion_tokens for t in ordered],
+                x=xs,
+                y=vis_vals,
                 mode="lines+markers",
-                name=agent_name,
+                name=f"{label} · visible",
+                legendgroup=label,
                 line={"color": color, "width": 2.5},
-                marker={"size": 9},
+                marker={"size": 8, "symbol": "circle"},
                 customdata=[
                     [
                         t.model_id,
@@ -217,18 +252,34 @@ def build_peer_verbosity_chart(turns: list[TurnRecord]) -> go.Figure:
                     "<b>%{fullData.name}</b> (Round %{x})<br>"
                     "Model: %{customdata[0]}<br>"
                     "Phase: %{customdata[1]}<br>"
-                    "Output: %{y:,} tokens<br>"
+                    "Visible output: %{y:,} tokens<br>"
                     "Reasoning: %{customdata[2]:,} tokens<br>"
                     "Cost: $%{customdata[3]:.5f}<br>"
                     "Latency: %{customdata[4]:.2f} s<extra></extra>"
                 ),
             )
         )
+        if sum(reas_vals) > 0:
+            fig.add_trace(
+                go.Scatter(
+                    x=xs,
+                    y=reas_vals,
+                    mode="lines+markers",
+                    name=f"{label} · reasoning",
+                    legendgroup=label,
+                    line={"color": color, "width": 2.0, "dash": "dot"},
+                    marker={"size": 7, "symbol": "x"},
+                    hovertemplate=(
+                        "<b>%{fullData.name}</b> (Round %{x})<br>"
+                        "Reasoning: %{y:,} tokens<extra></extra>"
+                    ),
+                )
+            )
 
     fig.update_layout(
-        title="Peer Activity: Output Tokens per Round",
+        title="Peer Activity: Visible Output vs. Reasoning per Round",
         xaxis_title="Round",
-        yaxis_title="Output Tokens",
+        yaxis_title="Tokens",
         xaxis={"dtick": 1, "gridcolor": "#1f2937"},
         yaxis={"gridcolor": "#1f2937"},
         **PLOTLY_LAYOUT_BASE,
@@ -460,20 +511,19 @@ def build_issue_tracker_table(blackboards: list[Any]) -> pd.DataFrame:
 
 
 def build_iteration_summary_table(turns: list[TurnRecord]) -> pd.DataFrame:
-    """Build per-iteration breakdown with cost/severity deltas and slowest call callout."""
+    """Build per-stage/iteration breakdown separating Summary & Attribution from final Peer round."""
     llm_turns = [t for t in turns if t.role in _LLM_ROLES and t.iteration > 0]
     if not llm_turns:
         return pd.DataFrame(columns=_ITERATION_SUMMARY_COLUMNS)
 
-    by_iter: dict[int, list[TurnRecord]] = {}
+    by_stage: dict[tuple[int, str], list[TurnRecord]] = {}
     for t in llm_turns:
-        by_iter.setdefault(t.iteration, []).append(t)
+        by_stage.setdefault(_display_stage(t), []).append(t)
 
     rows: list[dict[str, Any]] = []
     prev_cost: float | None = None
     prev_sev: int | None = None
-    for it in sorted(by_iter):
-        group = by_iter[it]
+    for (_sort_order, label), group in sorted(by_stage.items(), key=lambda kv: kv[0][0]):
         tokens = sum(t.prompt_tokens + t.completion_tokens for t in group)
         cost = sum(t.cost_usd for t in group)
         total_ms = sum(t.latency_ms for t in group)
@@ -486,7 +536,7 @@ def build_iteration_summary_table(turns: list[TurnRecord]) -> pd.DataFrame:
         sev_delta = "—" if (prev_sev is None or sev is None) else f"{sev - prev_sev:+d}"
         rows.append(
             {
-                "Iter": it,
+                "Iter": label,
                 "Tokens": tokens,
                 "Cost ($)": round(cost, 4),
                 "Cost Δ": cost_delta,

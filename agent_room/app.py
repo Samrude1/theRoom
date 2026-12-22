@@ -221,6 +221,9 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
 
         telemetry_run_selector = t2["telemetry_run_selector"]
         load_telemetry_btn = t2["load_telemetry_btn"]
+        generate_png_btn = t2["generate_png_btn"]
+        telemetry_active_banner = t2["telemetry_active_banner"]
+        telemetry_png_file = t2["telemetry_png_file"]
         kpi_html = t2["kpi_html"]
         tokens_plot = t2["tokens_plot"]
         pulse_plot = t2["pulse_plot"]
@@ -564,6 +567,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
 
         handlers = build_store_handlers(store)
         handle_load_telemetry_run = handlers["handle_load_telemetry_run"]
+        handle_generate_png_report = handlers["handle_generate_png_report"]
         handle_refresh_runs = handlers["handle_refresh_runs"]
         handle_export = handlers["handle_export"]
         handle_compare_change = handlers["handle_compare_change"]
@@ -829,6 +833,29 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             inputs=_filter_inputs,
             outputs=_filter_outputs,
         )
+        def _sync_latest_telemetry_selector() -> tuple[Any, str]:
+            import html as _html
+
+            choices = format_run_choices(store)
+            latest_runs = store.list_runs(limit=1)
+            if not latest_runs:
+                return (
+                    gr.update(choices=choices),
+                    '<div class="ar-chip" style="margin-bottom:8px;">Showing: <strong>Live Run</strong> (none saved)</div>',
+                )
+            row = latest_runs[0]
+            rid = str(row.get("run_id", ""))
+            r_name = _html.escape(str(row.get("name", rid)))
+            r_mode = _html.escape(str(row.get("room_mode") or row.get("team_mode") or "team"))
+            r_status = _html.escape(str(row.get("status", "completed")))
+            banner = (
+                f'<div class="ar-chip" style="margin-bottom:8px;">'
+                f'Showing: <strong>{r_name}</strong> '
+                f'[<code>{_html.escape(rid)}</code>] · {r_mode} · {r_status}'
+                f'</div>'
+            )
+            return gr.update(choices=choices, value=rid), banner
+
         start_btn.click(
             fn=handle_start_dispatch,
             inputs=[
@@ -887,6 +914,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 peer_summary_view,
             ],
             show_progress="hidden",
+        ).then(
+            fn=_sync_latest_telemetry_selector,
+            inputs=[],
+            outputs=[telemetry_run_selector, telemetry_active_banner],
         )
         turn_filter.change(
             fn=handle_filter_turns,
@@ -905,6 +936,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             outputs=[blackboard_view, blackboard_diff],
         )
         _telemetry_outputs = [
+            telemetry_active_banner,
             kpi_html,
             tokens_plot,
             pulse_plot,
@@ -923,6 +955,11 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             fn=handle_load_telemetry_run,
             inputs=[telemetry_run_selector],
             outputs=_telemetry_outputs,
+        )
+        generate_png_btn.click(
+            fn=handle_generate_png_report,
+            inputs=[telemetry_run_selector],
+            outputs=[telemetry_png_file],
         )
         refresh_runs_btn.click(
             fn=handle_refresh_runs,

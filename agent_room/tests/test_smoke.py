@@ -201,7 +201,7 @@ def test_telemetry_store_crud_and_exports(tmp_path: Path) -> None:
     eu_csv_path = Path(store.export_run_csv("run001", eu_locale=True))
     with eu_csv_path.open("r", encoding="utf-8-sig") as fh:
         eu_rows = list(csv.DictReader(fh, delimiter=";"))
-    assert eu_rows[0]["cost_usd"] == "0,002500"
+    assert eu_rows[0]["cost_usd"] == "0,002500000"
     assert eu_rows[0]["latency_s"] == "0,42"
 
 

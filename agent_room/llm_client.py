@@ -42,6 +42,8 @@ class LLMCallResult:
     tokens_per_sec: float = 0.0
     error: str | None = None
     retries: int = 0
+    provider: str | None = None
+    finish_reason: str | None = None
 
 
 def _get_attr_or_extra(obj: Any, key: str, default: Any = None) -> Any:
@@ -141,6 +143,8 @@ async def call_openrouter(
         choice = response.choices[0] if getattr(response, "choices", None) else None
         message = getattr(choice, "message", None)
         finish_reason = getattr(choice, "finish_reason", None) or "unknown"
+        raw_provider = _get_attr_or_extra(response, "provider")
+        provider = str(raw_provider).strip() if raw_provider else None
         raw_content = getattr(message, "content", "") or ""
         if isinstance(raw_content, list):
             raw_content = "".join(
@@ -184,6 +188,8 @@ async def call_openrouter(
                     f"reasoning_tokens={reasoning_tokens}"
                 ),
                 retries=retries,
+                provider=provider,
+                finish_reason=str(finish_reason),
             )
 
         tokens_per_sec = (
@@ -203,4 +209,6 @@ async def call_openrouter(
             latency_ms=latency_ms,
             tokens_per_sec=tokens_per_sec,
             retries=retries,
+            provider=provider,
+            finish_reason=str(finish_reason),
         )

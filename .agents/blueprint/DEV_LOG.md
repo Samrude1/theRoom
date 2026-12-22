@@ -132,3 +132,30 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **README Sync & Pro Peer Analytics (`b404b65`, `cdfbbbb`)**:
   - Updated `README.md` with Peer Discussion Room, reliability features, catalog search/badges, updated structure, and 25-test suite command.
   - Added **Load Saved Run** selector to Tab 2 (`Live Telemetry & Analytics`) and `build_peer_verbosity_chart()` / `build_pulse_or_peer_chart()` in `ui/charts.py`. Total suite: **25 passed** in `11.74s` (0 warnings).
+
+
+---
+
+### 2026-12-22 — Peer Telemetry Bugfixes (P1–P4) & Automated Report Charts (`report_charts.py`)
+- **P1 + P4 Core Fixes**:
+  - Fixed mid-round sliding context window drop in `agent_room/peer_prompts.py` via `completed_before_round`.
+  - Tightened Neutral Summarizer prompt for scope fidelity, full roster coverage, and concrete technical details.
+  - Fixed double-counting in `ui/charts.py` `build_tokens_chart()` with mutually exclusive token segments (`uncached_input`, `cached_tokens`, `visible_output`, `reasoning_tokens`).
+  - Added dedicated `_build_peer_markdown_report()` in `report.py` and attached `peer_summary` in `telemetry.py:get_run_details()`.
+- **P2 Telemetry & UI Polish**:
+  - Separated `Summary`/`Attribution` stages out of final Peer round; preserved integer `Iter` labels for Team runs.
+  - Added `_compute_wall_clock_ms()`, `RunSummary.room_mode`, and `RunSummary.wall_clock_ms`; replaced Peer 4th KPI card with reasoning share %, cache hit %, and wall-clock time.
+  - Added `telemetry_active_banner` above Tab 2 KPI cards and auto-synced `telemetry_run_selector` on run completion via `.then()`.
+  - Split `build_peer_verbosity_chart()` into solid visible output vs. dotted reasoning with short model names.
+- **P3 CSV Precision & Diagnostics**:
+  - Captured `provider` and `finish_reason` on `LLMCallResult` / `TurnRecord` with safe `ALTER TABLE` SQLite migrations in `telemetry.py`.
+  - Upgraded CSV costs to 9 decimals, added `uncached_prompt_tokens`, `visible_output_tokens`, `total_tokens`, `random_seed`, `wall_clock_s`, and omitted empty Challenger columns on Peer runs.
+- **Automated Report Charts (`report_charts.py`)**:
+  - Added `matplotlib>=3.8.0` to `agent_room/requirements.txt` and installed `matplotlib-3.11.2`.
+  - Implemented `prepare_telemetry_df()`, `generate_run_charts()` (2×3 PNG/SVG + conditional Challenger row), `generate_comparison_chart()`, and CLI `main()`.
+  - Wired PNG generation into `export_run_markdown()` and Tab 2 **Generate PNG Report** button.
+  - Fixed Matplotlib 3.11 `boxplot(..., orientation="horizontal")` deprecation warning.
+- **Verification**:
+  - Expanded `agent_room/tests/test_peer_room.py` and created `agent_room/tests/test_report_charts.py`; updated `test_smoke.py` EU CSV 9-decimal expectation.
+  - `compileall` clean; `pytest -c agent_room\pytest.ini agent_room\tests -v`: **29 passed in 15.51s** (0 warnings).
+  - Added `docs/` to `.gitignore`.

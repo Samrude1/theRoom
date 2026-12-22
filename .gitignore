@@ -49,3 +49,6 @@ agent_room/runs.db-wal
 agent_room/runs.db-shm
 agent_room/exports/
 
+# Local docs & plans
+docs/
+

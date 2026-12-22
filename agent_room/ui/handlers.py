@@ -233,6 +233,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
     def handle_load_telemetry_run(run_id: str | None) -> tuple[Any, ...]:
         if not run_id:
             return (
+                '<div class="ar-chip" style="margin-bottom:8px;">Showing: <strong>Live Run</strong> (none selected)</div>',
                 render_kpi_cards(None),
                 build_tokens_chart([]),
                 build_pulse_or_peer_chart([]),
@@ -245,6 +246,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         details = store.get_run_details(run_id)
         if not details:
             return (
+                f'<div class="ar-chip" style="margin-bottom:8px;">Run <code>{run_id}</code> not found.</div>',
                 render_kpi_cards(None),
                 build_tokens_chart([]),
                 build_pulse_or_peer_chart([]),
@@ -254,6 +256,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 build_iteration_summary_table([]),
                 build_issue_tracker_table([]),
             )
+        from report import _compute_wall_clock_ms
+
         run_row = details["run"]
         parsed_turns = [TurnRecord.model_validate(t) for t in details["turns"]]
         boards = [
@@ -268,8 +272,15 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         ]
         speeds = [t.tokens_per_sec for t in llm_turns if t.tokens_per_sec > 0]
         chal_turns = [t for t in parsed_turns if t.challenger_severity is not None]
+        room_mode = "peer" if (
+            str(run_row.get("room_mode") or "") == "peer"
+            or str(run_row.get("team_mode") or "") == "peer"
+            or any(t.role == "peer" for t in parsed_turns)
+        ) else "team"
+        wall_clock_ms = _compute_wall_clock_ms(run_row, details["turns"])
         summary = RunSummary(
             run_id=str(run_row.get("run_id", run_id)),
+            room_mode=room_mode,  # type: ignore[arg-type]
             status=str(run_row.get("status", "completed")),  # type: ignore[arg-type]
             current_iteration=int(run_row.get("completed_iterations") or 0),
             max_iterations=int(run_row.get("max_iterations") or 0),
@@ -284,6 +295,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 sum(t.latency_ms for t in llm_turns) / len(llm_turns) if llm_turns else 0.0
             ),
             avg_tokens_per_sec=sum(speeds) / len(speeds) if speeds else 0.0,
+            wall_clock_ms=wall_clock_ms,
             latest_severity=chal_turns[-1].challenger_severity if chal_turns else None,
             latest_verdict=(
                 chal_turns[-1].challenger_verdict
@@ -291,7 +303,17 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 else run_row.get("final_verdict")
             ),
         )
+        import html as _html
+        r_name = _html.escape(str(run_row.get("name", run_id)))
+        r_status = _html.escape(str(run_row.get("status", "?")))
+        banner = (
+            f'<div class="ar-chip" style="margin-bottom:8px;">'
+            f'Showing: <strong>{r_name}</strong> '
+            f'[<code>{_html.escape(str(run_id))}</code>] · {room_mode} · {r_status}'
+            f'</div>'
+        )
         return (
+            banner,
             render_kpi_cards(summary),
             build_tokens_chart(parsed_turns),
             build_pulse_or_peer_chart(parsed_turns),
@@ -301,6 +323,15 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             build_iteration_summary_table(parsed_turns),
             build_issue_tracker_table(boards),
         )
+
+    def handle_generate_png_report(run_id: str | None) -> Any:
+        if not run_id:
+            return gr.update(visible=False)
+        try:
+            png_path = store.export_run_report_png(run_id)
+            return gr.update(value=png_path, visible=True)
+        except Exception:
+            return gr.update(visible=False)
 
     def handle_refresh_runs() -> tuple[Any, Any, Any, Any]:
         choices = format_run_choices(store)
@@ -472,6 +503,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
 
     return {
         "handle_load_telemetry_run": handle_load_telemetry_run,
+        "handle_generate_png_report": handle_generate_png_report,
         "handle_refresh_runs": handle_refresh_runs,
         "handle_export": handle_export,
         "handle_compare_change": handle_compare_change,

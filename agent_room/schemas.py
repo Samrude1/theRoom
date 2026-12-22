@@ -156,12 +156,15 @@ class TurnRecord(BaseModel):
     challenger_verdict: str | None = None
     phase: str | None = None
     round_order_index: int | None = None
+    provider: str | None = None
+    finish_reason: str | None = None
 
 
 class RunSummary(BaseModel):
     """Aggregate live metrics for a run."""
 
     run_id: str
+    room_mode: RoomMode = "team"
     status: RunStatus = "running"
     current_iteration: int = 0
     max_iterations: int = DEFAULT_MAX_ITERATIONS
@@ -174,6 +177,7 @@ class RunSummary(BaseModel):
     total_tokens: int = 0
     avg_latency_ms: float = 0.0
     avg_tokens_per_sec: float = 0.0
+    wall_clock_ms: float = 0.0
     latest_severity: int | None = None
     latest_verdict: str | None = None
     estimated_final_cost_usd: float = 0.0

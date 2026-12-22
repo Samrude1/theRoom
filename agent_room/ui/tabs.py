@@ -374,6 +374,11 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
                 scale=4,
             )
             load_telemetry_btn = gr.Button("Load Run Analytics", scale=1)
+            generate_png_btn = gr.Button("Generate PNG Report", scale=1)
+        telemetry_active_banner = gr.HTML(
+            value='<div class="ar-chip" style="margin-bottom:8px;">Showing: <strong>Live Run</strong> (none loaded)</div>'
+        )
+        telemetry_png_file = gr.File(label="Download PNG Telemetry Report", visible=False)
         kpi_html = gr.HTML(value=render_kpi_cards(None))
         with gr.Row():
             tokens_plot = gr.Plot(value=build_tokens_chart([]), show_label=False)
@@ -400,6 +405,9 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
     return {
         "telemetry_run_selector": telemetry_run_selector,
         "load_telemetry_btn": load_telemetry_btn,
+        "generate_png_btn": generate_png_btn,
+        "telemetry_active_banner": telemetry_active_banner,
+        "telemetry_png_file": telemetry_png_file,
         "kpi_html": kpi_html,
         "tokens_plot": tokens_plot,
         "pulse_plot": pulse_plot,

@@ -215,6 +215,8 @@ def _persist_turn(
         tokens_per_sec=llm_result.tokens_per_sec if llm_result else 0.0,
         challenger_severity=challenger_severity,
         challenger_verdict=challenger_verdict,
+        provider=llm_result.provider if llm_result else None,
+        finish_reason=llm_result.finish_reason if llm_result else None,
     )
     store.save_turn(turn, input_messages=input_messages)
     tracker.record_turn(turn, is_llm_call=llm_result is not None and llm_result.error is None)

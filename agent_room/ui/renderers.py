@@ -583,6 +583,31 @@ def render_kpi_cards(summary: RunSummary | None) -> str:
         else f"Est. max: ${summary.estimated_final_cost_usd:.4f} · {html.escape(status_label)}"
     )
     latency_display = format_duration_ms(summary.avg_latency_ms)
+    if summary.room_mode == "peer":
+        reas_pct = (
+            summary.reasoning_tokens / summary.completion_tokens * 100.0
+            if summary.completion_tokens > 0
+            else 0.0
+        )
+        cache_pct = (
+            summary.cached_tokens / summary.prompt_tokens * 100.0
+            if summary.prompt_tokens > 0
+            else 0.0
+        )
+        wall_str = format_duration_ms(summary.wall_clock_ms) if summary.wall_clock_ms > 0 else "—"
+        fourth_card = f"""  <div class="ar-kpi-card">
+    <div class="ar-kpi-label">Round & Peer Mix</div>
+    <div class="ar-kpi-value" style="color:#38bdf8;">{iter_display}</div>
+    <div class="ar-kpi-progress"><div class="ar-kpi-progress-fill" style="width:{progress_pct}%;background:#38bdf8;"></div></div>
+    <div class="ar-kpi-sub">Reas share: {reas_pct:.1f}% · Cache hit: {cache_pct:.1f}% · Wall-clock: {html.escape(wall_str)}</div>
+  </div>"""
+    else:
+        fourth_card = f"""  <div class="ar-kpi-card">
+    <div class="ar-kpi-label">Iteration & Challenger</div>
+    <div class="ar-kpi-value" style="color:{sev_color};">{iter_display}</div>
+    <div class="ar-kpi-progress"><div class="ar-kpi-progress-fill" style="width:{progress_pct}%;background:{sev_color};"></div></div>
+    <div class="ar-kpi-sub">Latest verdict: {html.escape(verdict_text)} · Severity: {sev_text}</div>
+  </div>"""
 
     return f"""
 <div class="ar-kpi-grid">
@@ -601,11 +626,6 @@ def render_kpi_cards(summary: RunSummary | None) -> str:
     <div class="ar-kpi-value">{html.escape(latency_display)}</div>
     <div class="ar-kpi-sub">Avg speed: {summary.avg_tokens_per_sec:.1f} tok/s</div>
   </div>
-  <div class="ar-kpi-card">
-    <div class="ar-kpi-label">Iteration & Challenger</div>
-    <div class="ar-kpi-value" style="color:{sev_color};">{iter_display}</div>
-    <div class="ar-kpi-progress"><div class="ar-kpi-progress-fill" style="width:{progress_pct}%;background:{sev_color};"></div></div>
-    <div class="ar-kpi-sub">Latest verdict: {html.escape(verdict_text)} · Severity: {sev_text}</div>
-  </div>
+{fourth_card}
 </div>
 """

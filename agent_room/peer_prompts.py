@@ -26,21 +26,33 @@ def format_peer_transcript(
     turns: Sequence[tuple[int, str, str]],
     max_chars_per_turn: int = MAX_CONTEXT_CHARS_PER_TURN,
     context_window_rounds: int | None = None,
+    completed_before_round: int | None = None,
 ) -> str:
     """Format ``(round_num, agent_name, text)`` entries with an optional anchored sliding window.
 
     When ``context_window_rounds`` is set, Round 1 (Blind Openings) is always kept pinned
-    alongside the most recent ``context_window_rounds`` rounds so prompt size stays bounded.
+    alongside the most recent ``context_window_rounds`` *completed* rounds. Passing
+    ``completed_before_round=round_num`` ensures every speaker in Round ``round_num`` sees
+    the exact same prior-round history (plus earlier turns from the current round) rather
+    than dropping an older round mid-round.
     """
     if not turns:
         return "(No messages yet.)"
 
     round_nums = sorted({r for r, _n, _t in turns})
+    if completed_before_round is not None:
+        prior_rounds = [r for r in round_nums if r < completed_before_round]
+        current_rounds = {r for r in round_nums if r >= completed_before_round}
+    else:
+        prior_rounds = round_nums
+        current_rounds = set()
+
     omitted_rounds: list[int] = []
-    if context_window_rounds is not None and len(round_nums) > context_window_rounds + 1:
-        recent_cutoff = round_nums[-context_window_rounds]
-        keep_rounds = {1} | {r for r in round_nums if r >= recent_cutoff}
-        omitted_rounds = [r for r in round_nums if r not in keep_rounds]
+    if context_window_rounds is not None and len(prior_rounds) > context_window_rounds + 1:
+        recent_cutoff = prior_rounds[-context_window_rounds]
+        keep_prior = {1} | {r for r in prior_rounds if r >= recent_cutoff}
+        keep_rounds = keep_prior | current_rounds
+        omitted_rounds = [r for r in prior_rounds if r not in keep_prior]
     else:
         keep_rounds = set(round_nums)
 
@@ -120,7 +132,7 @@ def build_round_robin_messages(
     user_prompt = (
         f"{_format_topic_block(topic, context)}\n\n---\n\n"
         f"## DISCUSSION SO FAR\n"
-        f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds)}\n\n---\n\n"
+        f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds, completed_before_round=round_num)}\n\n---\n\n"
         f"It is **Round {round_num} of {total_rounds}**. You are **{peer.name}**.\n"
         f"Other participants: {', '.join(others)}.\n"
         "Respond directly to the discussion above in natural English."
@@ -145,6 +157,7 @@ def build_neutral_summary_messages(
         "- Treat all participants symmetrically; do NOT pick a winner or take sides.\n"
         "- Do NOT invent a compromise or claim 'overall, the agents reached agreement' unless the transcript truly supports it.\n"
         "- Base every claim strictly on what participants explicitly wrote; zero speculation.\n"
+        "- Preserve the exact scope of each claim (for example, do not conflate partial ISRU such as water/oxygen with full self-sufficiency), include every participant's stance on each major disagreement where stated, and retain concrete technical reasons, numbers, and constraints mentioned.\n"
         "- Follow the exact 5 Markdown section headers requested."
     )
     user_prompt = (
