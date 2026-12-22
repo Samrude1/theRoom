@@ -23,9 +23,18 @@
 - **Peer Discussion Room (Role-Free Mode)**:
   - **Blind Opening (Round 1)**: All peers answer in parallel with zero peer leakage.
   - **Randomized Round-Robin (Rounds 2..N)**: Seeded shuffle per round (logged in `runs.round_orders_json`) with anti-sycophancy prompts and no forced consensus.
-  - **Anchored Sliding Window**: Pins Round 1 Blind Openings + the last `2` rounds by default (`context_window_rounds = 2`) with a `~250`-word target per turn to bound token growth.
-  - **Separate Neutral Summarizer**: Produces a third-person 5-section Markdown summary preserving agreements, disagreements, per-agent shifts, and open questions.
+  - **Anchored Sliding Window**: Pins Round 1 Blind Openings + the last `2` *completed* rounds by default (`context_window_rounds = 2`, `completed_before_round`) so all speakers in a round see identical prior history, with a `~250`-word target per turn to bound token growth.
+  - **Separate Neutral Summarizer**: Produces a third-person 5-section Markdown summary preserving claim scope, disagreements, per-agent shifts, concrete technical constraints, and open questions.
   - **Optional Attribution Check**: Peers verify whether Sections 3 & 4 accurately represent their own stated positions (`✅ Accurate` / `⚠️ Flagged`).
+  - **Blind-Only & Override Support**: Supports 1-round blind-only runs (`num_rounds >= 1`, `enable_summary=False`) and `system_override` for strict schema evaluation.
+- **Benchmark Suite (`agent_room_bench_v1`)**:
+  - **6 Repo-Free Tests** (`agent_room/benchmarks/suite.json`): `T1` Lunar Base EN, `T2` Impossible Spec Trap (Team), `T3` Strict JSON Mock Tools (1R blind-only), `T4` API Deprecation 15R endurance, `T5` Lunar Base FI (paired EN/FI parity twin), and `T6` single-threaded `asyncio` `AsyncCache` debug (Team).
+  - **Batch Runner CLI** (`bench_runner.py`): `--preset homogenous_ab | mixed_seat_swap`, `--tests`, `--repeats`, `--max-budget-usd`, and `--dry-run`, with `reasoning_profile` (`{"effort": "low", "exclude": false}`), optional `provider_pinning`, SHA-256 prompt hashing, and automatic deterministic scoring persisted to `bench_scores`.
+  - **Zero-LLM-Cost Deterministic Scorers** (`bench_scoring.py`): `T3` strict JSON/schema/abstention validator, `T4` pinned-fact survival + TF-IDF cosine repetition index, speaking-order correlation, and EN/FI parity.
+  - **Offline Re-Scoring CLI** (`bench_rescore.py`): Re-evaluate saved SQLite transcripts via `--mode judge` (anonymized `Agent X/Y/Z` blind judge), `--mode ground_truth` (`T2`/`T6` + false-positive traps), or `--mode summarizer` (multi-summarizer attribution flag comparison).
+- **Automated Diagnostic Report Charts (`report_charts.py`)**:
+  - Generates dark-slate 2×3 PNG/SVG diagnostic composites (plus conditional Challenger severity row for Team runs), multi-run 2×2 comparisons, and a standalone CLI.
+  - Embedded automatically into exported Markdown reports and downloadable from Tab 2's **Generate PNG Report** button.
 - **Reliability & Parsing**:
   - Transient retry with exponential backoff + jitter (`RateLimitError`, timeouts, connection errors, `5xx`), empty-completion detection, optional `max_output_tokens`, and `parse_failures` tracking.
   - Clean **Markdown section-header** prompts/parsers for Leader Synthesis and Challenger evaluations (with backward-compatible JSON fallback).
@@ -37,8 +46,8 @@
 - **Separate Reasoning Storage**: Models returning `reasoning` / `reasoning_content` have it persisted separately and rendered inside a collapsed `<details>` block.
 - **Three-Tab Gradio UI with Sticky Run Header**:
   1. **Live Room**: Sticky elapsed/budget header, animated running clock & `Thinking...` / `Processing...` indicators, Room Mode switch (`Team Room` vs. `Peer Discussion`), sanitized Markdown turn feed with role/phase filtering (`All`, `Leader`, `Workers`, `Challenger`, `Peers`, `Summarizer`, `Errors`), collapsible long turns, **Blackboard & Timeline** slider with diff view, and **Peer Summary & Audit** sub-tab.
-  2. **Live Telemetry & Analytics**: Formatted KPI cards (`Est. max` capped at budget), 4 Plotly charts (Tokens per Iteration, Challenger Pulse with Approve zone, role-colored horizontal Cost & Latency charts), plus **Per-Agent Summary**, **Per-Iteration Breakdown**, and **Challenger Issue Tracker** tables (populated for both Team and Peer roles).
-  3. **Benchmark & Compare Runs**: Multi-select saved runs (**Select Latest 2** / **Clear**), weighted **Winner** banner (`Score`, `Cost / Sev ↓`, `Tags`), overlaid severity/cost & multi-metric **Radar** charts, side-by-side Blackboards, editable **Run Notes & Tags**, turn-by-turn **Replay** slider, and **3-step Export** (`Markdown Report` with TL;DR, formula-safe `CSV` with optional EU/Finnish `; + ,` locale, and `JSONL` including `phase` and `round_order_index`).
+  2. **Live Telemetry & Analytics**: Active-run banner + **Load Saved Run** selector (auto-synced on run completion), **Generate PNG Report** button, Peer-aware KPI cards (reasoning share %, cache hit %, wall-clock duration in Peer mode; Challenger verdict/severity in Team mode), 4 Plotly charts (mutually exclusive stacked Tokens per Stage/Iteration, Challenger Pulse or Peer Visible Output vs. Reasoning with short model names, role-colored Cost & Latency bars), plus **Per-Agent Summary**, **Per-Iteration Breakdown** (`Summary`/`Attribution` split out), and **Challenger Issue Tracker** tables.
+  3. **Benchmark & Compare Runs**: Multi-select saved runs (**Select Latest 2** / **Clear**), weighted **Winner** banner (`Score`, `Cost / Sev ↓`, `Tags`), overlaid severity/cost & multi-metric **Radar** charts, side-by-side Blackboards, editable **Run Notes & Tags**, turn-by-turn **Replay** slider, **Model Card Benchmark Leaderboard** accordion (`p50/p95` latency, weighted `tok/s`, `$/1k visible`, truncation %, `T3`/`T4`/Judge scores), and **3-step Export** (dedicated Peer & Team `Markdown Report` with TL;DR and embedded PNG chart, 9-decimal formula-safe `CSV` with `provider`, `finish_reason`, `random_seed`, `wall_clock_s`, precomputed token columns, and optional EU/Finnish `; + ,` locale, and `JSONL`).
 
 ---
 
@@ -49,7 +58,7 @@
 - **LLM API**: OpenRouter (`https://openrouter.ai/api/v1`) via `openai.AsyncOpenAI` + `httpx`
 - **Validation**: Pydantic v2
 - **Storage & Exports**: SQLite (`agent_room/runs.db`) + Markdown (`.md`), CSV (`.csv`), & JSONL (`.jsonl`) exports (`agent_room/exports/`)
-- **Markdown & Charts**: `markdown-it-py` (XSS-safe HTML rendering), Plotly, Pandas
+- **Markdown & Charts**: `markdown-it-py` (XSS-safe HTML rendering), Plotly, Matplotlib (static PNG/SVG report composites), Pandas
 - **Testing & CI**: pytest, pytest-asyncio, GitHub Actions (`.github/workflows/ci.yml`)
 
 ---
@@ -67,7 +76,13 @@
 │   ├── config.py             # OpenRouter settings, limits, paths, color tokens
 │   ├── schemas.py            # Pydantic v2 models (Team & Peer configs, Blackboard, TurnRecord, ...)
 │   ├── telemetry.py          # SQLite persistence, presets, peer summaries, notes/tags, exports
-│   ├── report.py             # Deterministic Markdown end-of-run report builder with TL;DR
+│   ├── report.py             # Deterministic Team & Peer Markdown report builder with TL;DR & wall-clock
+│   ├── report_charts.py      # Automated Matplotlib 2×3 PNG/SVG diagnostic & 2×2 comparison charts + CLI
+│   ├── benchmarks/
+│   │   └── suite.json        # agent_room_bench_v1 (T1–T6, matrix presets, blind judge rubric)
+│   ├── bench_scoring.py      # Deterministic scorers (T3 JSON, T4 drift/TF-IDF, order bias, EN/FI parity)
+│   ├── bench_runner.py       # Batch benchmark suite runner CLI (--dry-run, presets, auto-scoring)
+│   ├── bench_rescore.py      # Offline re-scoring CLI (blind judge, ground truth, summarizer cmp)
 │   ├── model_catalog.py      # Live OpenRouter /models sync, chat filter, search, & badges
 │   ├── prompts.py            # Team Room system prompts & Markdown-header builders
 │   ├── peer_prompts.py       # Peer Room prompts (Blind Opening, Round-Robin, Summarizer, Attribution)
@@ -87,7 +102,9 @@
 │       ├── test_smoke.py          # SQLite, exports, Team Room, catalog, UI & security tests
 │       ├── test_p1_reliability.py # Retries, empty responses, max_tokens, Markdown/JSON parsers
 │       ├── test_p2_logic.py       # RunControl, budget cap, early stop, context truncation, catalog filter
-│       └── test_peer_room.py      # Blind opening, shuffled rounds, summary, attribution, sliding window
+│       ├── test_peer_room.py      # Blind opening, shuffled rounds, window invariance, Peer MD, migrations
+│       ├── test_report_charts.py  # prepare_telemetry_df, 2×3 PNG/SVG, and 2×2 comparison chart tests
+│       └── test_benchmarks.py     # suite.json, T3/T4 scorers, 1R blind-only, anonymizer & leaderboard
 ├── docs/
 │   ├── specs.md              # Project specification (Team & Peer modes)
 │   └── IMPROVEMENT_PLAN.md   # Review findings & improvement tracker
@@ -124,9 +141,27 @@ Open `http://127.0.0.1:7860` in your browser, click **Sync OpenRouter Models**, 
 
 ---
 
+## Benchmark & Report Chart CLIs
+
+```powershell
+# Preview benchmark suite plan with zero API calls
+.\.venv\Scripts\python.exe agent_room\bench_runner.py --dry-run --preset homogenous_ab --tests T3,T1,T5 --repeats 1
+
+# Run recommended first batch (T3, T1, T5)
+.\.venv\Scripts\python.exe agent_room\bench_runner.py --preset homogenous_ab --tests T3,T1,T5 --repeats 1
+
+# Offline blind judge on a saved run
+.\.venv\Scripts\python.exe agent_room\bench_rescore.py --run-id <RUN_ID> --mode judge
+
+# Re-plot any saved CSV export as a 2×3 diagnostic PNG/SVG
+.\.venv\Scripts\python.exe agent_room\report_charts.py agent_room\exports\run_<RUN_ID>.csv --format png
+```
+
+---
+
 ## Running Tests
 
-Run the full suite (25 unit and integration tests covering Team Room, Peer Discussion Room, reliability retries, parsers, exports, catalog filtering, and UI construction):
+Run the full suite (34 unit and integration tests covering Team Room, Peer Discussion Room, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers, and UI construction):
 
 ```powershell
 .venv\Scripts\python.exe -m compileall -q agent_room
