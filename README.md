@@ -105,9 +105,6 @@
 │       ├── test_peer_room.py      # Blind opening, shuffled rounds, window invariance, Peer MD, migrations
 │       ├── test_report_charts.py  # prepare_telemetry_df, 2×3 PNG/SVG, and 2×2 comparison chart tests
 │       └── test_benchmarks.py     # suite.json, T3/T4 scorers, 1R blind-only, anonymizer & leaderboard
-├── docs/
-│   ├── specs.md              # Project specification (Team & Peer modes)
-│   └── IMPROVEMENT_PLAN.md   # Review findings & improvement tracker
 └── .agents/
     └── blueprint/            # PRD, architecture, style guide, security audit, and project status
 ```
@@ -184,4 +181,3 @@ Live runs call real OpenRouter APIs. Always keep a **Budget Cap (USD)** set (e.g
 - [Project Status](.agents/blueprint/PROJECT_STATUS.md)
 - [UI Improvements Backlog](.agents/blueprint/UI_IMPROVEMENTS.md)
 - [Security Audit](.agents/blueprint/SECURITY_AUDIT.md)
-- [Specification](docs/specs.md)
