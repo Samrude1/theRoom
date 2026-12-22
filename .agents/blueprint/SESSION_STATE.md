@@ -5,26 +5,19 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-22T10:05+02:00`
-- **Branch / Latest Commit**: `main` (ready to commit & push security fixes, code review, and `/optimize` refactor)
+- **Timestamp**: `2026-12-22T10:43+02:00`
+- **Branch / Latest Commit**: `main` (`b4cff85`, pushed to `origin/main`)
 - **Code Stability**: 🟢 Stable — **35/35** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Peer Telemetry Fixes (P1–P4) & `report_charts.py` (`939659a`)**, **Benchmark Suite `agent_room_bench_v1` (`24af5ec`)**, **README Sync (`d03d880`)**, and **Docs Cleanup (`fe0cc4b`)**:
-  - Untracked `docs/specs.md` (local copy preserved via `.gitignore` `docs/`) and removed broken `docs/` links from `README.md`.
-- **Security Audit (`/security`)**:
-  - Audited entire `agent_room/` codebase: 0 secrets, parameterized SQL, safe exports, 0 dangerous exec patterns.
-  - Resolved `LOW-04` (`html.escape` on Tab 2 not-found banner in `ui/handlers.py`) and `LOW-05` (`fmt in {"png", "svg"}` allowlist in `telemetry.py:export_run_report_png`). Updated `SECURITY_AUDIT.md`.
-- **Code Review (`/review`)**:
-  - Created `.agents/blueprint/CODE_REVIEW.md` with grades (Security **A**, Reliability **A**, Tests **A-**, Performance **B+**, Architecture **B**, Code Quality **B+**, A11y **B**).
-- **Optimization Pass (`/optimize`)**:
-  - **`ARCH-01`**: Split `agent_room/ui/compare_charts.py` out of `ui/charts.py` (`986 → 575` lines) with backward-compatible re-exports.
-  - **`PERF-01`**: Replaced N+1 `get_run_details()` loop in `build_benchmark_leaderboard_table()` with single-query `TelemetryStore.get_model_telemetry_turns()`.
-  - **`OBS-01`**: Added `logging.warning(...)` in `telemetry.py:export_run_markdown()` and `ui/handlers.py:handle_generate_png_report()`.
-  - **`DRY-01`**: Removed 87 lines of dead legacy 4-dropdown catalog handlers from `ui/handlers.py`.
-  - **`TEST-01`**: Added mocked tests for all 3 `bench_rescore.py` modes in `test_benchmarks.py` (**35 passed in 13.70s**).
+- **Peer Telemetry Fixes (P1–P4) & `report_charts.py` (`939659a`)**, **Benchmark Suite `agent_room_bench_v1` (`24af5ec`)**, **README Sync (`d03d880`)**, **Docs Cleanup (`fe0cc4b`)**, **Security/Review/Optimize (`dcb6a2d`)**, and **SQLite Indexes (`b4cff85`)**:
+  - Resolved `LOW-04` (`html.escape` on Tab 2 not-found banner) and `LOW-05` (`fmt in {"png", "svg"}` allowlist); updated `SECURITY_AUDIT.md`.
+  - Created `.agents/blueprint/CODE_REVIEW.md` (Security **A**, Reliability **A**, Tests **A-**, Performance **A-**, Architecture **B**, Code Quality **B+**, A11y **B**).
+  - Extracted `agent_room/ui/compare_charts.py` from `ui/charts.py` (`986 → 575` lines), removed 87 lines of dead legacy catalog handlers, added `logging.warning(...)` for PNG chart errors, eliminated N+1 leaderboard query (`9.3 ms`), and added mocked `bench_rescore.py` tests (**35/35** passing).
+  - Ran `/perf`: verified `matplotlib` is lazy-loaded (`False` at startup), `list_runs` `8.1 ms`, `build_app()` `612 ms`, `leaderboard` `9.3 ms`, and added `idx_runs_created_at` + `idx_turns_role_model` indexes (covering index, zero temp sort).
+  - Synced `README.md` with `ui/compare_charts.py` and **35** tests.
 
 ---
 
@@ -37,4 +30,4 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
 2. `.agents/blueprint/CODE_REVIEW.md`
-3. `agent_room/ui/compare_charts.py`
+3. `agent_room/bench_runner.py`

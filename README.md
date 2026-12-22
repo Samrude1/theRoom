@@ -95,7 +95,8 @@
 │   │   ├── __init__.py       # Barrel exports for UI helpers
 │   │   ├── styles.py         # Dark Lab CSS & shared Plotly layout tokens
 │   │   ├── renderers.py      # Sanitized Markdown feed, phase badges, Blackboard, Peer summary, KPIs
-│   │   ├── charts.py         # Plotly telemetry/radar charts, summary tables & comparison helpers
+│   │   ├── charts.py         # Plotly telemetry charts, summary tables & stage breakdown
+│   │   ├── compare_charts.py # Comparison outputs, winner scoring, radar plot & benchmark leaderboard
 │   │   ├── handlers.py       # Modular Gradio callback handlers (catalog, exports, replay, presets)
 │   │   └── tabs.py           # Modular Gradio tab builders (Live Room, Telemetry, Compare)
 │   └── tests/
@@ -158,7 +159,7 @@ Open `http://127.0.0.1:7860` in your browser, click **Sync OpenRouter Models**, 
 
 ## Running Tests
 
-Run the full suite (34 unit and integration tests covering Team Room, Peer Discussion Room, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers, and UI construction):
+Run the full suite (35 unit and integration tests covering Team Room, Peer Discussion Room, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers/rescorer, and UI construction):
 
 ```powershell
 .venv\Scripts\python.exe -m compileall -q agent_room

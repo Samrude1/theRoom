@@ -192,3 +192,11 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Removed 87 lines of dead legacy 4-dropdown catalog handlers in `ui/handlers.py`.
   - Added mocked tests for `rescore_blind_judge()`, `rescore_ground_truth()`, and `rescore_summarizer_compare()` in `test_benchmarks.py`.
   - Verified `compileall` clean and `pytest`: **35 passed in 13.70s** (0 warnings).
+
+
+---
+
+### 2026-12-22 — Performance Audit (`/perf`), SQLite Indexes & README Sync (`b4cff85`)
+- **Performance Benchmark** (12 runs / 157 turns / 13 models): `matplotlib` lazy-loaded (`False` at startup), `list_runs()` `8.1 ms`, `build_benchmark_leaderboard_table()` `9.3 ms`, `build_app()` `612 ms`, `import app` `4,201 ms`.
+- **SQLite Indexes (`b4cff85`)**: Added `idx_runs_created_at ON runs(created_at DESC)` and `idx_turns_role_model ON turns(role, model_id)` to `agent_room/telemetry.py` and verified via `EXPLAIN QUERY PLAN` (covering index + zero temp B-tree sort).
+- **Docs**: Updated `CODE_REVIEW.md` Performance grade (**B+ → A-**) and synced `README.md` with `ui/compare_charts.py` and **35** tests.
