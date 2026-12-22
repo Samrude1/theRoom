@@ -12,6 +12,7 @@ matplotlib.use("Agg")
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 import numpy as np
 import pandas as pd
 
@@ -224,7 +225,13 @@ def generate_run_charts(
         total_tok = int(df["total_tokens"].sum())
         total_cost = float(df["cost_usd"].sum())
         sum_lat = float(df["latency_s"].sum())
-        wall_s = float(df["rel_end_s"].max()) if df["rel_end_s"].max() > 0 else sum_lat
+        wall_col = pd.to_numeric(df["wall_clock_s"], errors="coerce").dropna() if "wall_clock_s" in df.columns else pd.Series(dtype=float)
+        if not wall_col.empty and float(wall_col.iloc[0]) > 0:
+            wall_s = float(wall_col.iloc[0])
+        elif df["rel_end_s"].max() > 0:
+            wall_s = float(df["rel_end_s"].max())
+        else:
+            wall_s = sum_lat
         tot_prompt = int(df["prompt_tokens"].sum())
         tot_comp = int(df["completion_tokens"].sum())
         cache_pct = (df["cached_tokens"].sum() / tot_prompt * 100.0) if tot_prompt > 0 else 0.0
@@ -237,18 +244,18 @@ def generate_run_charts(
             f"Wall-clock: {wall_s:.2f} s   |   Summed call time: {sum_lat:.2f} s   |   "
             f"Cache hit: {cache_pct:.1f}%   |   Reasoning share: {reas_pct:.1f}%"
         )
-        fig.suptitle(header_title, color=_TEXT, fontsize=15, fontweight="bold", y=0.975)
-        fig.text(0.5, 0.942, subtitle, ha="center", color=_MUTED, fontsize=9.5)
+        fig.suptitle(header_title, color=_TEXT, fontsize=15, fontweight="bold", y=0.975, parse_math=False)
+        fig.text(0.5, 0.942, subtitle, ha="center", color=_MUTED, fontsize=9.5, parse_math=False)
 
         if has_challenger:
             gs = gridspec.GridSpec(
                 3, 3, figure=fig, height_ratios=[1, 1, 0.65],
-                hspace=0.40, wspace=0.28, left=0.06, right=0.98, top=0.90, bottom=0.06,
+                hspace=0.42, wspace=0.45, left=0.12, right=0.98, top=0.90, bottom=0.06,
             )
         else:
             gs = gridspec.GridSpec(
                 2, 3, figure=fig,
-                hspace=0.38, wspace=0.28, left=0.06, right=0.98, top=0.89, bottom=0.07,
+                hspace=0.40, wspace=0.45, left=0.12, right=0.98, top=0.89, bottom=0.07,
             )
 
         # Panel 1: Token Breakdown per Stage (mutually exclusive segments)
@@ -276,8 +283,12 @@ def generate_run_charts(
         for xi, tot in zip(x1, stage_grp["total_tokens"]):
             lbl = f"{tot/1000:.1f}k" if tot >= 1000 else str(int(tot))
             ax1.text(xi, tot + max(bottom.max() * 0.02, 1), lbl, ha="center", va="bottom", color=_TEXT, fontsize=7.5)
+        p1_labels = [
+            "Attr" if lbl == "Attribution" else lbl
+            for lbl in stage_grp["display_phase"].tolist()
+        ]
         ax1.set_xticks(x1)
-        ax1.set_xticklabels(stage_grp["display_phase"].tolist(), fontsize=8)
+        ax1.set_xticklabels(p1_labels, fontsize=8)
         ax1.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.5, loc="upper left")
 
         # Panel 2: Visible Output vs Reasoning per Round
@@ -307,6 +318,9 @@ def generate_run_charts(
                         color=clr, linestyle=":", marker="x", linewidth=1.6, markersize=5,
                         label=f"{lbl} (reas)",
                     )
+            p2_iters = sorted({int(i) for i in panel2_df["iteration"].tolist()})
+            if p2_iters:
+                ax2.set_xticks(p2_iters)
             ax2.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=6.5, loc="best")
 
         # Panel 3: Context Growth & Sliding Window Audit
@@ -319,8 +333,10 @@ def generate_run_charts(
             _empty_note(ax3, "No turns available")
         else:
             peer_seq = peer_seq.reset_index(drop=True)
+            turn_prefix = "R" if is_peer_run else "I"
             turn_labels = [
-                f"R{int(r)}t{int(t)}" for r, t in zip(peer_seq["iteration"], peer_seq["turn_index"])
+                f"{turn_prefix}{int(r)}t{int(t)}"
+                for r, t in zip(peer_seq["iteration"], peer_seq["turn_index"])
             ]
             x3 = np.arange(len(peer_seq))
             cum_prior_vis = peer_seq["visible_output_tokens"].cumsum().shift(1, fill_value=0)
@@ -335,9 +351,16 @@ def generate_run_charts(
                         drop = (cur_p - prev_rr_prompt) / prev_rr_prompt
                         if drop < -0.10:
                             ax3.axvline(idx, color="#fb7185", linestyle=":", linewidth=1.1, alpha=0.8)
-                            ax3.text(
-                                idx, cur_p, f"{turn_labels[idx]}\n{drop*100:.1f}%",
-                                color="#fb7185", fontsize=6.5, ha="left", va="bottom",
+                            ax3.annotate(
+                                f"{turn_labels[idx]}\n{drop*100:.1f}%",
+                                xy=(idx, cur_p),
+                                xytext=(4, 10),
+                                textcoords="offset points",
+                                color="#fb7185",
+                                fontsize=6.5,
+                                ha="left",
+                                va="bottom",
+                                bbox={"facecolor": "#0f172a", "alpha": 0.85, "edgecolor": "none", "pad": 1.5},
                             )
                     prev_rr_prompt = cur_p
             _thin_ticks(ax3, turn_labels)
@@ -352,9 +375,17 @@ def generate_run_charts(
             ax4.invert_yaxis()
         else:
             _style_ax(ax4, "4. Execution Timeline (Gantt)", "Elapsed seconds", "")
+            def _short_phase(lbl: Any) -> str:
+                s = str(lbl)
+                if s == "Summary":
+                    return "Summ"
+                if s == "Attribution":
+                    return "Attr"
+                return s
+
             ordered = df.sort_values("rel_start_s", kind="stable").reset_index(drop=True)
             y_labels = [
-                f"{r['display_phase']} · {r['agent_name']}" for _, r in ordered.iterrows()
+                f"{_short_phase(r['display_phase'])} · {r['agent_name']}" for _, r in ordered.iterrows()
             ]
             durations = (ordered["rel_end_s"] - ordered["rel_start_s"]).clip(lower=0.05)
             colors = [cmap.get(str(n), "#38bdf8") for n in ordered["agent_name"]]
@@ -374,13 +405,20 @@ def generate_run_charts(
 
         # Panel 5: Cost Efficiency (USD per 1k total completion vs visible output)
         ax5 = fig.add_subplot(gs[1, 1])
-        _style_ax(ax5, "5. Cost Efficiency ($ / 1k Tokens)", "USD per 1k tokens", "")
+        _style_ax(ax5, "5. Cost Efficiency ($ / 1k Tokens)", "USD per 1k tokens (excl. attr.)", "")
+        p5_df = df[df["phase"] != "attribution_check"] if is_peer_run else df
+        if p5_df.empty:
+            p5_df = df
         ag = (
-            df.groupby(["agent_name", "agent_label"], as_index=False)[
+            p5_df.groupby(["agent_name", "model_short"], as_index=False)[
                 ["cost_usd", "completion_tokens", "visible_output_tokens"]
             ]
             .sum()
         )
+        ag["y_label"] = [
+            f"{a}\n({m})" if str(m) else str(a)
+            for a, m in zip(ag["agent_name"].astype(str), ag["model_short"].astype(str))
+        ]
         ag["cost_per_1k_comp"] = np.where(
             ag["completion_tokens"] > 0, ag["cost_usd"] / ag["completion_tokens"] * 1000.0, np.nan
         )
@@ -392,15 +430,20 @@ def generate_run_charts(
         h = 0.36
         ax5.barh(y5 - h / 2, ag["cost_per_1k_comp"].fillna(0), height=h, color="#38bdf8", label="$/1k total out")
         ax5.barh(y5 + h / 2, ag["cost_per_1k_vis"].fillna(0), height=h, color="#a78bfa", label="$/1k visible out")
+        max_x5 = float(max(ag["cost_per_1k_comp"].fillna(0).max(), ag["cost_per_1k_vis"].fillna(0).max(), 0.0))
+        if max_x5 > 0:
+            ax5.set_xlim(0.0, max_x5 * 1.24)
         for i, row in ag.iterrows():
             if pd.notna(row["cost_per_1k_vis"]):
                 ax5.text(
                     float(row["cost_per_1k_vis"]), i + h / 2,
-                    f" ${row['cost_per_1k_vis']:.6f}", va="center", color=_TEXT, fontsize=6.8,
+                    f" ${row['cost_per_1k_vis']:.6f}", va="center", color=_TEXT, fontsize=6.6,
+                    parse_math=False,
                 )
+        ax5.xaxis.set_major_locator(mticker.MaxNLocator(nbins=5))
         ax5.set_yticks(y5)
-        ax5.set_yticklabels(ag["agent_label"].tolist(), fontsize=7.5)
-        ax5.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.5, loc="lower right")
+        ax5.set_yticklabels(ag["y_label"].tolist(), fontsize=7.2)
+        ax5.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.2, loc="lower right")
 
         # Panel 6: Latency vs Throughput Scatter
         ax6 = fig.add_subplot(gs[1, 2])
@@ -422,16 +465,18 @@ def generate_run_charts(
                     label=f"{lbl} (reas)" if not (~reas_mask).any() else None,
                 )
         # Flag outliers > 2x agent median (skip single-call agents like Summarizer)
+        max_lat6 = float(df["latency_s"].max()) if not df.empty else 0.0
         for _, row in df.iterrows():
             a_name = row["agent_name"]
             med = float(agent_medians.get(a_name, 0.0))
             if agent_counts.get(a_name, 0) > 1 and med > 0 and row["latency_s"] > 2.0 * med:
                 ratio = row["latency_s"] / med
+                near_left = max_lat6 > 0 and float(row["latency_s"]) < 0.35 * max_lat6
                 ax6.annotate(
                     f"{row['display_phase']} ({row['latency_s']:.1f}s, {ratio:.1f}x)",
                     xy=(row["latency_s"], row["tokens_per_sec"]),
-                    xytext=(-8, 8), textcoords="offset points",
-                    ha="right", color="#fb7185", fontsize=7, fontweight="bold",
+                    xytext=(6 if near_left else -8, 8), textcoords="offset points",
+                    ha="left" if near_left else "right", color="#fb7185", fontsize=7, fontweight="bold",
                 )
         ax6.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=6.5, loc="best")
 
@@ -449,6 +494,9 @@ def generate_run_charts(
                         ha="center", color=_TEXT, fontsize=8,
                     )
             axc.set_ylim(0.5, 5.6)
+            chal_iters = sorted({int(i) for i in chal["iteration"].tolist()})
+            if chal_iters:
+                axc.set_xticks(chal_iters)
 
         fig.savefig(str(out_p), format=fmt, facecolor=_BG)
         return str(out_p)
@@ -466,7 +514,7 @@ def generate_comparison_chart(
     out_p.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(2, 2, figsize=(14, 9), dpi=160, facecolor=_BG)
     try:
-        fig.suptitle("Agent Room — Multi-Run Comparison", color=_TEXT, fontsize=14, fontweight="bold", y=0.97)
+        fig.suptitle("Agent Room — Multi-Run Comparison", color=_TEXT, fontsize=14, fontweight="bold", y=0.97, parse_math=False)
         ax_cost, ax_mix, ax_lat, ax_eff = axes.ravel()
         _style_ax(ax_cost, "1. Cumulative Cost per Round", "Round / Iter", "USD")
         _style_ax(ax_mix, "2. Total Token Mix", "Tokens", "")
