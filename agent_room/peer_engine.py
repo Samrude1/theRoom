@@ -15,6 +15,8 @@ from parsers import parse_attribution_result
 from peer_prompts import (
     build_attribution_check_messages,
     build_blind_opening_messages,
+    build_chronicle_rollup_messages,
+    build_chronicle_update_messages,
     build_neutral_summary_messages,
     build_round_robin_messages,
 )
@@ -201,10 +203,14 @@ async def _call_peer(
     model_id: str,
     messages: list[dict[str, str]],
     temperature: float,
+    max_tokens_override: int | None = None,
 ) -> LLMCallResult:
     kwargs: dict[str, Any] = {"temperature": temperature}
-    if config.max_output_tokens is not None:
-        kwargs["max_tokens"] = config.max_output_tokens
+    effective_max = (
+        max_tokens_override if max_tokens_override is not None else config.max_output_tokens
+    )
+    if effective_max is not None:
+        kwargs["max_tokens"] = effective_max
     if config.reasoning_profile is not None:
         kwargs["reasoning_profile"] = config.reasoning_profile
     if config.provider_pinning is not None:
@@ -231,6 +237,13 @@ async def run_peer_room(
     all_peer_names = [p.name for p in config.peers]
     transcript_turns: list[tuple[int, str, str]] = []
     per_peer_turns: dict[str, list[tuple[int, str]]] = {p.name: [] for p in config.peers}
+    chronicle_snapshots: list[tuple[int, str]] = []
+    current_chronicle = ""
+    current_chronicle_round: int | None = None
+    chronicle_model = config.chronicle_model_id or config.summarizer_model_id
+    # Auto-disable single-shot summary & attribution check on >20 round endurance runs.
+    run_single_shot_summary = config.enable_summary and config.num_rounds <= 20
+    run_attribution_check = config.enable_attribution_check and config.num_rounds <= 20
 
     store.save_peer_run(config, status="running")
     yield RoomEvent(
@@ -377,6 +390,8 @@ async def run_peer_room(
                     total_rounds=config.num_rounds,
                     context_window_rounds=config.context_window_rounds,
                     target_words_per_turn=config.target_words_per_turn,
+                    chronicle_text=current_chronicle or None,
+                    chronicle_through_round=current_chronicle_round,
                 )
                 res = await _call_peer(client, config, peer.model_id, msgs, peer.temperature)
                 if res.error:
@@ -424,9 +439,170 @@ async def run_peer_room(
             if aborted:
                 break
             tracker.summary.completed_iterations = round_num
+            # Checkpoint aggregate stats after every completed round.
+            store.update_run_stats(
+                config.run_id,
+                total_cost_usd=tracker.summary.total_cost_usd,
+                total_tokens=tracker.summary.total_tokens,
+                completed_iterations=tracker.summary.completed_iterations,
+                parse_failures=tracker.summary.parse_failures,
+            )
 
-        # Phase 3: Separate Neutral Summarizer (runs if enabled and not halted/errored).
-        if final_status == "completed" and config.enable_summary:
+            # Rolling chronicle update every N rounds (visible outputs only, never reasoning).
+            every_n = config.chronicle_every_n_rounds
+            if every_n and round_num % every_n == 0:
+                from_round = max(1, round_num - every_n + 1)
+                recent_slice = [
+                    entry for entry in transcript_turns if from_round <= entry[0] <= round_num
+                ]
+                yield _active_event(
+                    tracker,
+                    agent_name="Chronicle",
+                    role="summarizer",
+                    model_id=chronicle_model,
+                    phase_label=f"Updating chronicle (R{from_round}–R{round_num})",
+                    iteration=round_num,
+                    max_iterations=config.num_rounds,
+                )
+                chr_msgs = build_chronicle_update_messages(
+                    topic=config.topic,
+                    context=config.context,
+                    previous_chronicle=current_chronicle,
+                    recent_turns=recent_slice,
+                    from_round=from_round,
+                    to_round=round_num,
+                )
+                chr_res = await _call_peer(
+                    client,
+                    config,
+                    chronicle_model,
+                    chr_msgs,
+                    _SUMMARY_TEMPERATURE,
+                    max_tokens_override=config.chronicle_max_tokens,
+                )
+                if chr_res.error:
+                    yield _error_event(
+                        store,
+                        config,
+                        tracker,
+                        iteration=round_num,
+                        turn_index=len(config.peers) + 10,
+                        agent_name="Chronicle",
+                        model_id=chronicle_model,
+                        message=f"Chronicle update failed at R{round_num}: {chr_res.error}",
+                        phase="chronicle",
+                        input_messages=chr_msgs,
+                        llm_result=chr_res,
+                    )
+                else:
+                    current_chronicle = chr_res.content
+                    current_chronicle_round = round_num
+                    chronicle_snapshots.append((round_num, current_chronicle))
+                    store.save_chronicle(
+                        config.run_id,
+                        through_round=round_num,
+                        chronicle_md=current_chronicle,
+                        model_id=chronicle_model,
+                    )
+                    chr_turn = _persist_peer_turn(
+                        store,
+                        config,
+                        tracker,
+                        iteration=round_num,
+                        turn_index=len(config.peers) + 10,
+                        agent_name="Chronicle",
+                        role="summarizer",
+                        model_id=chronicle_model,
+                        raw_output=current_chronicle,
+                        phase="chronicle",
+                        input_messages=chr_msgs,
+                        llm_result=chr_res,
+                    )
+                    yield RoomEvent(
+                        event_type="turn",
+                        turn=chr_turn,
+                        summary=tracker.snapshot(),
+                        message=f"Chronicle snapshot saved through Round {round_num}.",
+                    )
+
+        # Phase 3A: Final Chronicle Rollup (for long-horizon runs with snapshots).
+        if (
+            final_status == "completed"
+            and config.enable_final_chronicle_rollup
+            and chronicle_snapshots
+        ):
+            halt = _check_halt(control, tracker, config)
+            if halt:
+                final_status = halt
+            else:
+                yield _active_event(
+                    tracker,
+                    agent_name="Chronicle",
+                    role="summarizer",
+                    model_id=chronicle_model,
+                    phase_label=f"Synthesizing final evolution rollup ({len(chronicle_snapshots)} snapshots)",
+                    iteration=config.num_rounds,
+                    max_iterations=config.num_rounds,
+                )
+                roll_msgs = build_chronicle_rollup_messages(
+                    topic=config.topic,
+                    context=config.context,
+                    peers=config.peers,
+                    chronicle_snapshots=chronicle_snapshots,
+                )
+                roll_res = await _call_peer(
+                    client,
+                    config,
+                    chronicle_model,
+                    roll_msgs,
+                    _SUMMARY_TEMPERATURE,
+                )
+                if roll_res.error:
+                    final_status = "error"
+                    yield _error_event(
+                        store,
+                        config,
+                        tracker,
+                        iteration=config.num_rounds,
+                        turn_index=len(config.peers) + 20,
+                        agent_name="Chronicle",
+                        model_id=chronicle_model,
+                        message=f"Chronicle rollup failed: {roll_res.error}",
+                        phase="chronicle_rollup",
+                        input_messages=roll_msgs,
+                        llm_result=roll_res,
+                    )
+                else:
+                    rollup_md = roll_res.content
+                    roll_turn = _persist_peer_turn(
+                        store,
+                        config,
+                        tracker,
+                        iteration=config.num_rounds,
+                        turn_index=len(config.peers) + 20,
+                        agent_name="Chronicle",
+                        role="summarizer",
+                        model_id=chronicle_model,
+                        raw_output=rollup_md,
+                        phase="chronicle_rollup",
+                        input_messages=roll_msgs,
+                        llm_result=roll_res,
+                    )
+                    store.save_peer_summary(
+                        config.run_id,
+                        summary_md=rollup_md,
+                        summarizer_model_id=chronicle_model,
+                    )
+                    yield RoomEvent(
+                        event_type="turn",
+                        turn=roll_turn,
+                        summary=tracker.snapshot(),
+                        message="Final chronicle evolution rollup completed.",
+                        meta={"peer_summary_md": rollup_md},
+                    )
+
+        # Phase 3B: Separate Neutral Summarizer (auto-disabled when num_rounds > 20).
+        if final_status == "completed" and run_single_shot_summary:
             halt = _check_halt(control, tracker, config)
             if halt:
                 final_status = halt
@@ -497,8 +673,8 @@ async def run_peer_room(
                         meta={"peer_summary_md": summary_md},
                     )
 
-                    # Phase 4 (optional): Parallel Attribution Check.
-                    if config.enable_attribution_check:
+                    # Phase 4 (optional): Parallel Attribution Check (auto-disabled when num_rounds > 20).
+                    if run_attribution_check:
                         yield _active_event(
                             tracker,
                             agent_name="All Peers",

@@ -3,7 +3,7 @@
 **Agent Room** is a locally run multi-agent discussion and LLM benchmarking lab built with Python, Gradio, OpenRouter, Pydantic v2, Plotly, and SQLite. It supports two modes:
 
 - **Team Room**: Multiple LLM agents collaborate across 1–100 iterations (Leader, Workers, and a system-locked Red Team Challenger) using a versioned Blackboard + Sliding Window.
-- **Peer Discussion Room**: Role-free equal peers with optional custom personas debate any topic across 2–20 rounds (Blind Opening → shuffled Round-Robin → separate Neutral 5-Section Summarizer → optional Attribution Check).
+- **Peer Discussion Room**: Role-free equal peers with optional custom personas debate any topic across 2–100 rounds (Blind Opening → shuffled Round-Robin → optional Rolling Chronicle memory → separate Neutral 5-Section Summarizer or Evolution Rollup → optional Attribution Check).
 
 ---
 
@@ -26,6 +26,7 @@
   - **Anchored Sliding Window**: Pins Round 1 Blind Openings + the last `2` *completed* rounds by default (`context_window_rounds = 2`, `completed_before_round`) so all speakers in a round see identical prior history, with a `~250`-word target per turn to bound token growth.
   - **Separate Neutral Summarizer**: Produces a third-person 5-section Markdown summary preserving claim scope, disagreements, per-agent shifts, concrete technical constraints, and open questions.
   - **Optional Attribution Check**: Peers verify whether Sections 3 & 4 accurately represent their own stated positions (`✅ Accurate` / `⚠️ Flagged`).
+  - **Rolling Chronicle Memory (100-Round Endurance)**: Optional `chronicle_every_n_rounds` (e.g., `10`) compresses visible outputs into a compact 4-section factual chronicle (`chronicles` table, capped at `chronicle_max_tokens=600`) injected as `[CHRONICLE THROUGH R{k}]` between pinned Round 1 and recent rounds. Auto-disables single-shot summary & attribution check when `num_rounds > 20`, checkpoints run stats after every round, and optionally runs a single `chronicle_rollup` call producing `## Evolution Summary (R1–R{N})`.
   - **Blind-Only & Override Support**: Supports 1-round blind-only runs (`num_rounds >= 1`, `enable_summary=False`) and `system_override` for strict schema evaluation.
 - **Benchmark Suite (`agent_room_bench_v1`)**:
   - **6 Repo-Free Tests** (`agent_room/benchmarks/suite.json`): `T1` Lunar Base EN, `T2` Impossible Spec Trap (Team), `T3` Strict JSON Mock Tools (1R blind-only), `T4` API Deprecation 15R endurance, `T5` Lunar Base FI (paired EN/FI parity twin), and `T6` single-threaded `asyncio` `AsyncCache` debug (Team).
@@ -159,7 +160,7 @@ Open `http://127.0.0.1:7860` in your browser, click **Sync OpenRouter Models**, 
 
 ## Running Tests
 
-Run the full suite (35 unit and integration tests covering Team Room, Peer Discussion Room, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers/rescorer, and UI construction):
+Run the full suite (36 unit and integration tests covering Team Room, Peer Discussion Room, Rolling Chronicle endurance, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers/rescorer, and UI construction):
 
 ```powershell
 .venv\Scripts\python.exe -m compileall -q agent_room

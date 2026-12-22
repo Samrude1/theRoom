@@ -96,14 +96,18 @@ def empty_figure(title: str, note: str = "Start a run in Live Room to populate t
 
 
 def _display_stage(turn: TurnRecord) -> tuple[int, Any]:
-    """Return ``(sort_order, label)`` separating Summary & Attribution from peer rounds."""
+    """Return ``(sort_order, label)`` separating Chronicle, Rollup, Summary & Attribution."""
     phase = turn.phase or ""
+    if phase == "chronicle":
+        return (turn.iteration * 10 + 1, f"Chr R{turn.iteration}")
+    if phase == "chronicle_rollup":
+        return (10_000, "Rollup")
     if phase == "summary":
         return (10_000, "Summary")
     if phase == "attribution_check":
         return (20_000, "Attribution")
     if turn.role == "peer" or phase in {"blind_opening", "round_robin"}:
-        return (turn.iteration, f"R{turn.iteration}")
+        return (turn.iteration * 10, f"R{turn.iteration}")
     return (turn.iteration, int(turn.iteration))
 
 

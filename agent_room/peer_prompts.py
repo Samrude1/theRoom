@@ -27,6 +27,8 @@ def format_peer_transcript(
     max_chars_per_turn: int = MAX_CONTEXT_CHARS_PER_TURN,
     context_window_rounds: int | None = None,
     completed_before_round: int | None = None,
+    chronicle_text: str | None = None,
+    chronicle_through_round: int | None = None,
 ) -> str:
     """Format ``(round_num, agent_name, text)`` entries with an optional anchored sliding window.
 
@@ -34,7 +36,8 @@ def format_peer_transcript(
     alongside the most recent ``context_window_rounds`` *completed* rounds. Passing
     ``completed_before_round=round_num`` ensures every speaker in Round ``round_num`` sees
     the exact same prior-round history (plus earlier turns from the current round) rather
-    than dropping an older round mid-round.
+    than dropping an older round mid-round. When ``chronicle_text`` is provided, it is
+    inserted between pinned Round 1 and the recent sliding window.
     """
     if not turns:
         return "(No messages yet.)"
@@ -61,11 +64,17 @@ def format_peer_transcript(
     for round_num, agent_name, text in turns:
         if round_num not in keep_rounds:
             if not inserted_omission and omitted_rounds:
-                lo, hi = omitted_rounds[0], omitted_rounds[-1]
-                span = f"Round {lo}" if lo == hi else f"Rounds {lo}–{hi}"
-                lines.append(
-                    f"_({span} omitted via anchored sliding window to bound token growth.)_"
-                )
+                if chronicle_text and chronicle_text.strip():
+                    through_lbl = f"R{chronicle_through_round}" if chronicle_through_round else f"R{omitted_rounds[-1]}"
+                    lines.append(
+                        f"### [CHRONICLE THROUGH {through_lbl}]\n{chronicle_text.strip()}"
+                    )
+                else:
+                    lo, hi = omitted_rounds[0], omitted_rounds[-1]
+                    span = f"Round {lo}" if lo == hi else f"Rounds {lo}–{hi}"
+                    lines.append(
+                        f"_({span} omitted via anchored sliding window to bound token growth.)_"
+                    )
                 inserted_omission = True
             continue
         label = "Round 1 — Blind Opening" if round_num == 1 else f"Round {round_num}"
@@ -117,6 +126,8 @@ def build_round_robin_messages(
     total_rounds: int,
     context_window_rounds: int | None = 2,
     target_words_per_turn: int = 250,
+    chronicle_text: str | None = None,
+    chronicle_through_round: int | None = None,
 ) -> list[dict[str, str]]:
     """Build Round 2..N peer prompt encouraging honest engagement without forced consensus."""
     others = [name for name in all_peer_names if name != peer.name]
@@ -138,7 +149,7 @@ def build_round_robin_messages(
     user_prompt = (
         f"{_format_topic_block(topic, context)}\n\n---\n\n"
         f"## DISCUSSION SO FAR\n"
-        f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds, completed_before_round=round_num)}\n\n---\n\n"
+        f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds, completed_before_round=round_num, chronicle_text=chronicle_text, chronicle_through_round=chronicle_through_round)}\n\n---\n\n"
         f"It is **Round {round_num} of {total_rounds}**. You are **{peer.name}**.\n"
         f"Other participants: {', '.join(others)}.\n"
         "Respond directly to the discussion above in natural English."
@@ -210,6 +221,69 @@ def build_attribution_check_messages(
         f"## YOUR STATEMENTS\n{own_block}\n\n---\n\n"
         f"## SUMMARY TO AUDIT\n{summary_md.strip()}\n\n---\n\n"
         "Return ONLY the JSON object."
+    )
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
+def build_chronicle_update_messages(
+    topic: str,
+    context: str,
+    previous_chronicle: str,
+    recent_turns: Sequence[tuple[int, str, str]],
+    from_round: int,
+    to_round: int,
+) -> list[dict[str, str]]:
+    """Build compact rolling chronicle updater prompt (visible outputs only, max 500 words)."""
+    system_prompt = (
+        "You maintain a strictly factual, compact rolling chronicle (max 500 words) of an ongoing "
+        "multi-agent debate/simulation. Preserve exact numbers, dates, deadlines, agreed rules, "
+        "unresolved disagreements, and each agent's current position or shift. Never invent events "
+        "that were not stated in the transcript. Format with 4 short sections: "
+        "`Timeline & State`, `Binding Rules / Agreements`, `Open Conflicts`, and `Per-Agent Positions`."
+    )
+    prev_block = previous_chronicle.strip() or "(None yet — this is the first chronicle checkpoint.)"
+    recent_block = "\n\n".join(
+        f"### [Round {r}] {name}\n{_truncate(text)}" for r, name, text in recent_turns
+    )
+    user_prompt = (
+        f"{_format_topic_block(topic, context)}\n\n"
+        f"## PREVIOUS CHRONICLE\n{prev_block}\n\n"
+        f"## NEW VISIBLE TURNS (Rounds {from_round}–{to_round})\n{recent_block}\n\n---\n\n"
+        f"Update the rolling chronicle through **Round {to_round}** (max 500 words)."
+    )
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
+def build_chronicle_rollup_messages(
+    topic: str,
+    context: str,
+    peers: Sequence[PeerAgentConfig],
+    chronicle_snapshots: Sequence[tuple[int, str]],
+) -> list[dict[str, str]]:
+    """Build final end-of-run rollup prompt synthesizing all saved chronicle snapshots."""
+    roster = "\n".join(f"- **{p.name}** (`{p.model_id}`)" for p in peers)
+    snaps_block = "\n\n".join(
+        f"### Snapshot through Round {r}\n{text.strip()}" for r, text in chronicle_snapshots
+    )
+    last_round = chronicle_snapshots[-1][0] if chronicle_snapshots else 0
+    system_prompt = (
+        "You are a neutral third-person scribe synthesizing rolling chronicle snapshots from a "
+        "long multi-agent peer discussion into a clear, factual final report. Preserve exact "
+        "numbers, dates, rules, position shifts, and unresolved conflicts. Do not invent facts."
+    )
+    user_prompt = (
+        f"{_format_topic_block(topic, context)}\n\n"
+        f"## PARTICIPANTS\n{roster}\n\n"
+        f"## CHRONICLE SNAPSHOTS\n{snaps_block}\n\n---\n\n"
+        f"Write a concise Markdown report starting with `## Evolution Summary (R1–R{last_round})`, "
+        "covering: key turning points, final binding agreements/rules, persistent conflicts, "
+        "per-agent evolution, and any rule drift or constraint violations observed."
     )
     return [
         {"role": "system", "content": system_prompt},

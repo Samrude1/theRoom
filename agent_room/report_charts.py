@@ -51,12 +51,16 @@ def _stage_sort_and_label(row: pd.Series) -> tuple[int, str]:
     phase = str(row.get("phase") or "")
     it = int(row.get("iteration") or 0)
     role = str(row.get("role") or "")
+    if phase == "chronicle":
+        return (it * 10 + 1, f"Chr R{it}")
+    if phase == "chronicle_rollup":
+        return (10_000, "Rollup")
     if phase == "summary":
         return (10_000, "Summary")
     if phase == "attribution_check":
         return (20_000, "Attribution")
     if role == "peer" or phase in {"blind_opening", "round_robin"}:
-        return (it, f"R{it}")
+        return (it * 10, f"R{it}")
     return (it, f"I{it}")
 
 
@@ -366,13 +370,33 @@ def generate_run_charts(
             _thin_ticks(ax3, turn_labels)
             ax3.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=7.5, loc="upper left")
 
-        # Panel 4: Execution Timeline (Gantt)
+        # Panel 4: Execution Timeline (Gantt) — stacked per-stage bars above 40 calls
         ax4 = fig.add_subplot(gs[1, 0])
         if len(df) > 40:
-            _style_ax(ax4, "4. Duration per Stage (Aggregated)", "Seconds", "Stage")
-            sg = df.groupby(["stage_order", "display_phase"], as_index=False)["latency_s"].sum().sort_values("stage_order")
-            ax4.barh(sg["display_phase"], sg["latency_s"], color="#38bdf8", height=0.65)
+            _style_ax(ax4, "4. Duration per Stage (Stacked by Agent)", "Seconds", "Stage")
+            piv = (
+                df.pivot_table(
+                    index=["stage_order", "display_phase"],
+                    columns="agent_name",
+                    values="latency_s",
+                    aggfunc="sum",
+                    fill_value=0.0,
+                )
+                .sort_index(level=0)
+            )
+            labels4 = [lbl for _ord, lbl in piv.index]
+            y4 = np.arange(len(labels4))
+            left4 = np.zeros(len(labels4))
+            for a_name in piv.columns:
+                vals4 = piv[a_name].to_numpy(dtype=float)
+                ax4.barh(y4, vals4, left=left4, color=cmap.get(str(a_name), "#38bdf8"), height=0.72, label=str(a_name))
+                left4 += vals4
+            step4 = max(1, int(np.ceil(len(labels4) / 14)))
+            tick_idxs4 = list(range(0, len(labels4), step4))
+            ax4.set_yticks(tick_idxs4)
+            ax4.set_yticklabels([labels4[i] for i in tick_idxs4], fontsize=7)
             ax4.invert_yaxis()
+            ax4.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=6.5, loc="lower right")
         else:
             _style_ax(ax4, "4. Execution Timeline (Gantt)", "Elapsed seconds", "")
             def _short_phase(lbl: Any) -> str:

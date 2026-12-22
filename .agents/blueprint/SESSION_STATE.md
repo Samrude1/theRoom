@@ -5,29 +5,32 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-22T10:43+02:00`
-- **Branch / Latest Commit**: `main` (`b4cff85`, pushed to `origin/main`)
-- **Code Stability**: 🟢 Stable — **35/35** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
+- **Timestamp**: `2026-12-22T11:39+02:00`
+- **Branch / Latest Commit**: `main` (ready to commit & push 100-round Peer Rolling Chronicle endurance mode)
+- **Code Stability**: 🟢 Stable — **36/36** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Peer Telemetry Fixes (P1–P4) & `report_charts.py` (`939659a`)**, **Benchmark Suite `agent_room_bench_v1` (`24af5ec`)**, **README Sync (`d03d880`)**, **Docs Cleanup (`fe0cc4b`)**, **Security/Review/Optimize (`dcb6a2d`)**, and **SQLite Indexes (`b4cff85`)**:
-  - Resolved `LOW-04` (`html.escape` on Tab 2 not-found banner) and `LOW-05` (`fmt in {"png", "svg"}` allowlist); updated `SECURITY_AUDIT.md`.
-  - Created `.agents/blueprint/CODE_REVIEW.md` (Security **A**, Reliability **A**, Tests **A-**, Performance **A-**, Architecture **B**, Code Quality **B+**, A11y **B**).
-  - Extracted `agent_room/ui/compare_charts.py` from `ui/charts.py` (`986 → 575` lines), removed 87 lines of dead legacy catalog handlers, added `logging.warning(...)` for PNG chart errors, eliminated N+1 leaderboard query (`9.3 ms`), and added mocked `bench_rescore.py` tests (**35/35** passing).
-  - Ran `/perf`: verified `matplotlib` is lazy-loaded (`False` at startup), `list_runs` `8.1 ms`, `build_app()` `612 ms`, `leaderboard` `9.3 ms`, and added `idx_runs_created_at` + `idx_turns_role_model` indexes (covering index, zero temp sort).
-  - Synced `README.md` with `ui/compare_charts.py` and **35** tests.
+- **`report_charts.py` Layout Fixes (`10b92ca`)**: Disabled Matplotlib math parsing (`parse_math=False`), used `wall_clock_s` column, widened spacing (`wspace=0.45`, `left=0.12`), wrapped Panel 5 labels with `1.24×` xlim padding, `MaxNLocator(nbins=5)`, excluded `attribution_check` from Panel 5 cost bars, integer ticks on Panels 2 & 7, offset dark-bbox drop labels on Panel 3, Team `I{iter}t{turn}` prefix, and clamped left-edge outlier labels on Panel 6.
+- **100-Round Peer Endurance Mode (`chronicle` Memory)**:
+  - Raised `PeerRunConfig.num_rounds` up to `200` (UI slider max `100`) and added `chronicle` / `chronicle_rollup` to `PeerPhase`, plus `chronicle_every_n_rounds`, `chronicle_model_id`, `chronicle_max_tokens=600`, and `enable_final_chronicle_rollup` in `schemas.py`.
+  - Added `build_chronicle_update_messages()` (compact 4-section factual updater, max 500 words, visible outputs only), `build_chronicle_rollup_messages()`, and `[CHRONICLE THROUGH R{k}]` injection between pinned R1 and sliding window in `peer_prompts.py`.
+  - Added additive `chronicles` SQLite table + `save_chronicle()` / `get_chronicles()` in `telemetry.py` and attached `"chronicles"` to `get_run_details()`.
+  - Updated `peer_engine.py`: per-round SQLite stat checkpointing, auto-disabling single-shot summary & attribution check when `num_rounds > 20`, rolling chronicle updates every N rounds, and optional final `chronicle_rollup` saved as `peer_summary`.
+  - Separated `Chr R{k}` and `Rollup` bars in `report.py`, `ui/charts.py`, and `report_charts.py`; switched Panel 4 to per-round duration bars **stacked by agent** above 40 calls.
+  - Added `test_peer_rolling_chronicle_and_final_rollup()` in `test_peer_room.py` (**36/36** passing).
+  - Updated `README.md` with Rolling Chronicle mode and 36-test suite.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Run the first live benchmark batch (`.\.venv\Scripts\python.exe agent_room\bench_runner.py --preset homogenous_ab --tests T3,T1,T5 --repeats 1`), inspect the **Model Card Benchmark Leaderboard** in Tab 3, and run `bench_rescore.py --mode judge` on completed runs.
-- **Target Files**: `agent_room/bench_runner.py`, `agent_room/bench_rescore.py`, `agent_room/ui/compare_charts.py`
+- **Next Task**: Run a live multi-round Peer endurance test (or `bench_runner.py --preset homogenous_ab --tests T3,T1,T5 --repeats 1`) and inspect the new `report_charts.py` PNG layout + **Model Card Benchmark Leaderboard** in Tab 3.
+- **Target Files**: `agent_room/peer_engine.py`, `agent_room/report_charts.py`, `agent_room/bench_runner.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `.agents/blueprint/CODE_REVIEW.md`
-3. `agent_room/bench_runner.py`
+2. `agent_room/peer_engine.py`
+3. `agent_room/peer_prompts.py`

@@ -126,6 +126,19 @@ CREATE TABLE IF NOT EXISTS bench_scores (
 
 CREATE INDEX IF NOT EXISTS idx_bench_scores_run
 ON bench_scores(run_id, scorer_type);
+
+CREATE TABLE IF NOT EXISTS chronicles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    through_round INTEGER NOT NULL,
+    chronicle_md TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chronicles_run_round
+ON chronicles(run_id, through_round);
 """
 
 _CSV_BASE_COLUMNS = [
@@ -417,6 +430,32 @@ class TelemetryStore:
             data["attributions"] = []
         return data
 
+    def save_chronicle(
+        self,
+        run_id: str,
+        through_round: int,
+        chronicle_md: str,
+        model_id: str,
+    ) -> None:
+        """Persist a rolling chronicle snapshot for long-horizon Peer runs."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chronicles (run_id, through_round, chronicle_md, model_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (run_id, int(through_round), chronicle_md, model_id, utc_now_iso()),
+            )
+
+    def get_chronicles(self, run_id: str) -> list[dict[str, Any]]:
+        """Return saved chronicle snapshots ordered by through_round ascending."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chronicles WHERE run_id = ? ORDER BY through_round ASC, id ASC",
+                (run_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def save_bench_score(
         self,
         *,
@@ -656,6 +695,7 @@ class TelemetryStore:
             "turns": turns,
             "blackboards": blackboards,
             "peer_summary": self.get_peer_summary(run_id),
+            "chronicles": self.get_chronicles(run_id),
         }
 
     def _safe_export_path(self, run_id: str, suffix: str) -> Path:

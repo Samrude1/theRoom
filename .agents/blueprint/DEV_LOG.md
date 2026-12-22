@@ -200,3 +200,16 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **Performance Benchmark** (12 runs / 157 turns / 13 models): `matplotlib` lazy-loaded (`False` at startup), `list_runs()` `8.1 ms`, `build_benchmark_leaderboard_table()` `9.3 ms`, `build_app()` `612 ms`, `import app` `4,201 ms`.
 - **SQLite Indexes (`b4cff85`)**: Added `idx_runs_created_at ON runs(created_at DESC)` and `idx_turns_role_model ON turns(role, model_id)` to `agent_room/telemetry.py` and verified via `EXPLAIN QUERY PLAN` (covering index + zero temp B-tree sort).
 - **Docs**: Updated `CODE_REVIEW.md` Performance grade (**B+ → A-**) and synced `README.md` with `ui/compare_charts.py` and **35** tests.
+
+
+---
+
+### 2026-12-22 — `report_charts.py` Layout Polish (`10b92ca`) & 100-Round Peer Chronicle Mode
+- **Chart Fixes (`10b92ca`)**: Disabled `parse_math`, read `wall_clock_s`, increased `wspace=0.45`/`left=0.12`, wrapped Panel 5 labels with `1.24×` xlim padding, `MaxNLocator(nbins=5)`, excluded `attribution_check` from Panel 5 bars, integer ticks on Panels 2 & 7, dark-bbox Panel 3 drop labels, Team `I{iter}t{turn}` prefix, left-edge Panel 6 outlier clamp.
+- **Rolling Chronicle Endurance Mode**:
+  - Extended `schemas.py` (`num_rounds <= 200`, `chronicle` / `chronicle_rollup` phases, chronicle config fields).
+  - Added `build_chronicle_update_messages()`, `build_chronicle_rollup_messages()`, and `[CHRONICLE THROUGH R{k}]` injection in `peer_prompts.py`.
+  - Added `chronicles` table + helpers in `telemetry.py`; per-round checkpointing + >20R auto-disable of single-shot summary/attribution in `peer_engine.py`.
+  - Separated `Chr R{k}` / `Rollup` bars in `report.py`, `ui/charts.py`, and `report_charts.py`; stacked Panel 4 by agent above 40 calls; raised `peer_rounds` UI slider to `100`.
+  - Added `test_peer_rolling_chronicle_and_final_rollup()` in `test_peer_room.py` (**36 passed in 15.77s**, 0 warnings).
+  - Synced `README.md`.

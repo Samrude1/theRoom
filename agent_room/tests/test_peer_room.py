@@ -386,3 +386,91 @@ def test_sqlite_migration_adds_provider_and_finish_reason(tmp_path: Path) -> Non
     assert "finish_reason" in cols
     assert "phase" in cols
     assert "round_order_index" in cols
+
+
+@pytest.mark.asyncio
+async def test_peer_rolling_chronicle_and_final_rollup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_peer_prompts: list[str] = []
+    seen_max_tokens: list[int | None] = []
+
+    async def fake_call(
+        _client: Any,
+        model_id: str,
+        messages: list[dict[str, str]],
+        **kwargs: Any,
+    ) -> LLMCallResult:
+        sys_txt = messages[0]["content"]
+        user_txt = messages[1]["content"]
+        seen_max_tokens.append(kwargs.get("max_tokens"))
+        if "compact rolling chronicle" in sys_txt:
+            return LLMCallResult(
+                content="### Timeline & State\nPinned facts kept.\n\n### Binding Rules / Agreements\nRule A.",
+                prompt_tokens=30,
+                completion_tokens=20,
+                cost_usd=0.0001,
+                latency_ms=40.0,
+            )
+        if "synthesizing rolling chronicle snapshots" in sys_txt:
+            return LLMCallResult(
+                content="## Evolution Summary (R1–R4)\nStable progression across checkpoints.",
+                prompt_tokens=40,
+                completion_tokens=25,
+                cost_usd=0.0001,
+                latency_ms=50.0,
+            )
+        seen_peer_prompts.append(user_txt)
+        return LLMCallResult(
+            content=f"Peer response from {model_id}.",
+            prompt_tokens=20,
+            completion_tokens=10,
+            cost_usd=0.0001,
+            latency_ms=30.0,
+        )
+
+    monkeypatch.setattr(peer_engine, "call_openrouter", fake_call)
+    store = TelemetryStore(db_path=tmp_path / "chr.db", exports_dir=tmp_path / "exports")
+    cfg = PeerRunConfig(
+        name="Chronicle Endurance Test",
+        topic="Test 100-round rolling chronicle architecture",
+        peers=[
+            PeerAgentConfig(name="Alpha", model_id="m/a"),
+            PeerAgentConfig(name="Beta", model_id="m/b"),
+        ],
+        num_rounds=4,
+        context_window_rounds=1,
+        chronicle_every_n_rounds=2,
+        chronicle_model_id="google/gemini-2.5-flash-lite",
+        chronicle_max_tokens=600,
+        enable_summary=False,
+        enable_final_chronicle_rollup=True,
+        summarizer_model_id="google/gemini-2.5-flash-lite",
+    )
+    events = [
+        ev async for ev in peer_engine.run_peer_room(cfg, RunControl(), store=store, client=object())  # type: ignore[arg-type]
+    ]
+    assert events[-1].summary.status == "completed"
+    assert events[-1].summary.completed_iterations == 4
+
+    # Verify chronicle snapshots persisted at R2 and R4.
+    chrons = store.get_chronicles(cfg.run_id)
+    assert [c["through_round"] for c in chrons] == [2, 4]
+    assert 600 in seen_max_tokens
+
+    # Verify [CHRONICLE THROUGH R2] was injected into Round 4 peer turns (after R2 dropped out of window).
+    assert any("[CHRONICLE THROUGH R2]" in p for p in seen_peer_prompts)
+
+    # Verify final rollup saved as peer_summary.
+    summary = store.get_peer_summary(cfg.run_id)
+    assert summary is not None
+    assert "Evolution Summary (R1–R4)" in summary["summary_md"]
+
+    # Verify chart keeps Chr R2, Chr R4, and Rollup as separate bars.
+    turn_objs = [ev.turn for ev in events if ev.turn is not None]
+    fig = build_tokens_chart(turn_objs)
+    stages = list(fig.data[0].x)
+    assert "Chr R2" in stages
+    assert "Chr R4" in stages
+    assert "Rollup" in stages

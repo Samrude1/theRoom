@@ -210,9 +210,9 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                     )
                     with gr.Row():
                         peer_rounds = gr.Slider(
-                            label="Peer Rounds (Round 1 = Blind Opening)",
+                            label="Peer Rounds (Round 1 = Blind Opening; >20 enables endurance mode)",
                             minimum=2,
-                            maximum=20,
+                            maximum=100,
                             step=1,
                             value=5,
                             scale=2,

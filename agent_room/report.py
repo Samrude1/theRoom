@@ -106,14 +106,18 @@ def _compute_wall_clock_ms(run: dict[str, Any], turns: list[dict[str, Any]]) -> 
 
 
 def _display_stage(turn: dict[str, Any]) -> tuple[int, str]:
-    """Return ``(sort_order, label)`` separating Summary & Attribution from peer rounds."""
+    """Return ``(sort_order, label)`` separating Chronicle, Rollup, Summary & Attribution."""
     phase = str(turn.get("phase") or "")
     it = int(turn.get("iteration") or 0)
+    if phase == "chronicle":
+        return (it * 10 + 1, f"Chr R{it}")
+    if phase == "chronicle_rollup":
+        return (10_000, "Rollup")
     if phase == "summary":
         return (10_000, "Summary")
     if phase == "attribution_check":
         return (20_000, "Attribution")
-    return (it, f"R{it}")
+    return (it * 10, f"R{it}")
 
 
 def _build_peer_markdown_report(
