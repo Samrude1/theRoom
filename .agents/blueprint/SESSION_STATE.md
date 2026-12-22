@@ -5,43 +5,32 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-22T09:22+02:00`
-- **Branch / Latest Commit**: `main` (ready to commit & push Peer Telemetry Fixes & `report_charts.py`)
-- **Code Stability**: 🟢 Stable — **29/29** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
+- **Timestamp**: `2026-12-22T09:38+02:00`
+- **Branch / Latest Commit**: `main` (ready to commit & push Benchmark Suite `agent_room_bench_v1`)
+- **Code Stability**: 🟢 Stable — **34/34** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean + `bench_runner.py --dry-run` verified.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Phase 1 — Core Peer Fixes (P1 + P4)**:
-  - Fixed mid-round sliding context window drop in `agent_room/peer_prompts.py` (`completed_before_round`) so every speaker in Round `N` sees identical completed prior rounds with Round 1 pinned.
-  - Tightened Neutral Summarizer prompt in `peer_prompts.py` to preserve exact claim scope, full roster coverage, and concrete technical constraints.
-  - Fixed double-counting in `build_tokens_chart()` (`agent_room/ui/charts.py`) by stacking mutually exclusive segments (`uncached_input`, `cached_tokens`, `visible_output`, `reasoning_tokens`).
-  - Added dedicated `_build_peer_markdown_report()` branch in `agent_room/report.py` loading `peer_summary` from `telemetry.py` with Topic, Context, 5-section summary, Attribution audit, shuffled speaking orders, `random_seed`, separated `Summary`/`Attribution` rows, and zero Team placeholders.
-- **Phase 2 — Telemetry & UI Polish (P2)**:
-  - Separated `Summary` & `Attribution` stages out of the final Peer round while keeping Team `Iter` values as integers.
-  - Added wall-clock duration alongside summed model call time (`_compute_wall_clock_ms()`).
-  - Added `room_mode` and `wall_clock_ms` to `RunSummary`; Peer mode replaces the 4th KPI card with reasoning share %, cache hit %, and wall-clock time.
-  - Added `telemetry_active_banner` above Tab 2 KPI cards and auto-syncs `telemetry_run_selector` after each run finishes.
-  - Split `build_peer_verbosity_chart()` into solid visible output vs. dotted reasoning lines with short model names.
-- **Phase 3 — CSV Precision & Diagnostics (P3)**:
-  - Captured `provider` & `finish_reason` in `llm_client.py`, forwarded in `engine.py` & `peer_engine.py`, and added safe `ALTER TABLE` SQLite migrations in `telemetry.py`.
-  - Upgraded CSV exports to 9-decimal cost precision (eliminating rounding drift), added `uncached_prompt_tokens`, `visible_output_tokens`, `total_tokens`, `random_seed`, and `wall_clock_s`, and omitted empty Challenger columns on Peer runs.
-- **Phase 4 — Automated Report Charts (`report_charts.py`)**:
-  - Added `matplotlib>=3.8.0` to `agent_room/requirements.txt` and installed `matplotlib-3.11.2` in `.venv`.
-  - Created `agent_room/report_charts.py` with `prepare_telemetry_df()`, `generate_run_charts()` (2×3 dark-slate PNG/SVG + conditional Challenger row), `generate_comparison_chart()` (2×2 grid), and standalone CLI.
-  - Wired PNG generation into `export_run_markdown()` (embedding `![Telemetry Charts](run_<id>.report.png)`) and Tab 2's **Generate PNG Report** button.
-- **Repo Hygiene**:
-  - Added `docs/` to `.gitignore` (note: `docs/EXECUTIVE_REPORT.md` and `docs/specs.md` remain tracked unless untracked manually).
+- **Peer Telemetry Fixes (P1–P4) & `report_charts.py` (`939659a`)**:
+  - Mid-round context window invariance (`completed_before_round`), tightened Summarizer prompt, mutually exclusive token stacks, dedicated Peer MD report, separated `Summary`/`Attribution` stages, wall-clock duration, Peer 4th KPI card, Tab 2 active-run banner + dropdown sync, visible vs. reasoning Peer chart, `provider`/`finish_reason` SQLite migrations, 9-decimal CSV precision, and Matplotlib `report_charts.py` (2×3 PNG/SVG + comparison + CLI).
+- **Agent Room Benchmark Suite (`agent_room_bench_v1`)**:
+  - Created clean `agent_room/benchmarks/suite.json` (`T1`–`T6`, `homogenous_ab` & `mixed_seat_swap` presets, `blind_judge_rubric`; `\$` unescaped).
+  - Updated `llm_client.py`, `schemas.py`, `peer_prompts.py`, `peer_engine.py`, and `engine.py` for optional `reasoning_profile` (`{"effort": "low", "exclude": false}`), `provider_pinning`, 1-round blind-only runs (`num_rounds >= 1`), `enable_summary=False`, `system_override`, and `bench_meta`.
+  - Added `bench_scores` SQLite table + helpers in `telemetry.py` and created `agent_room/bench_scoring.py` (SHA-256 prompt hash, `T3` strict JSON validator, `T4` pinned-fact survival + TF-IDF repetition index, speaking-order bias, EN/FI parity).
+  - Created `agent_room/bench_runner.py` CLI (`--preset`, `--tests`, `--repeats`, `--max-budget-usd`, `--dry-run`) and `agent_room/bench_rescore.py` CLI (`--mode judge | ground_truth | summarizer`).
+  - Added **Model Card Benchmark Leaderboard** accordion + **Refresh Leaderboard** button in Tab 3 (`ui/{charts,tabs,handlers}.py`, `app.py`).
+  - Added `agent_room/tests/test_benchmarks.py` (5 tests; total **34 passed** in `14.89s`).
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Restart `python agent_room/app.py`, run a live 5-round Peer `Moon` debate (with **Attribution Check** enabled), verify the new `provider`/`finish_reason` CSV columns, Peer 4th KPI card, visible vs. reasoning chart, Markdown report, and auto-generated 2×3 PNG chart.
-- **Target Files**: `agent_room/report_charts.py`, `agent_room/peer_prompts.py`, `agent_room/ui/charts.py`
+- **Next Task**: Run the first live benchmark batch (`.\.venv\Scripts\python.exe agent_room\bench_runner.py --preset homogenous_ab --tests T3,T1,T5 --repeats 1`), then inspect the **Model Card Benchmark Leaderboard** in Tab 3 and run `bench_rescore.py --mode judge` on completed runs.
+- **Target Files**: `agent_room/bench_runner.py`, `agent_room/bench_rescore.py`, `agent_room/ui/charts.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `agent_room/report_charts.py`
-3. `agent_room/report.py`
+2. `agent_room/bench_runner.py`
+3. `agent_room/bench_scoring.py`

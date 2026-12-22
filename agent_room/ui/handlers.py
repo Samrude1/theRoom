@@ -18,6 +18,7 @@ from ui.charts import (
     build_agent_cost_chart,
     build_agent_latency_chart,
     build_agent_summary_table,
+    build_benchmark_leaderboard_table,
     build_comparison_extras,
     build_comparison_outputs,
     build_issue_tracker_table,
@@ -501,9 +502,13 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         winner_html, df, fig, radar_fig, c1, c2, c3 = handle_compare_change(selected_compare)
         return f"Saved tags & notes for `{run_id}`.", winner_html, df, fig, radar_fig, c1, c2, c3
 
+    def handle_refresh_leaderboard() -> Any:
+        return build_benchmark_leaderboard_table(store)
+
     return {
         "handle_load_telemetry_run": handle_load_telemetry_run,
         "handle_generate_png_report": handle_generate_png_report,
+        "handle_refresh_leaderboard": handle_refresh_leaderboard,
         "handle_refresh_runs": handle_refresh_runs,
         "handle_export": handle_export,
         "handle_compare_change": handle_compare_change,

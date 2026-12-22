@@ -77,8 +77,14 @@ def build_blind_opening_messages(
     topic: str,
     context: str,
     peer: PeerAgentConfig,
+    system_override: str | None = None,
 ) -> list[dict[str, str]]:
     """Build Round 1 blind opening prompt (strictly zero mention of other participants)."""
+    if system_override and system_override.strip():
+        return [
+            {"role": "system", "content": system_override.strip()},
+            {"role": "user", "content": _format_topic_block(topic, context)},
+        ]
     perspective_note = (
         f"\nYour personal perspective / lens: {peer.perspective.strip()}"
         if peer.perspective.strip()

@@ -88,6 +88,9 @@ class RunConfig(BaseModel):
     )
     challenger_model: str = DEFAULT_CHALLENGER_MODEL
     agents: list[AgentConfig] = Field(default_factory=list)
+    reasoning_profile: dict[str, Any] | None = None
+    provider_pinning: dict[str, Any] | None = None
+    bench_meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class BlackboardState(BaseModel):
@@ -202,14 +205,19 @@ class PeerRunConfig(BaseModel):
     topic: str
     context: str = ""
     peers: list[PeerAgentConfig] = Field(min_length=2, max_length=5)
-    num_rounds: int = Field(default=5, ge=2, le=50)
+    num_rounds: int = Field(default=5, ge=1, le=50)
     random_seed: int | None = None
     summarizer_model_id: str
+    enable_summary: bool = True
     enable_attribution_check: bool = False
+    system_override: str | None = None
     context_window_rounds: int | None = Field(default=2, ge=1, le=20)
     target_words_per_turn: int = Field(default=250, ge=50, le=2000)
     max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
     max_output_tokens: int | None = Field(default=None, ge=1)
+    reasoning_profile: dict[str, Any] | None = None
+    provider_pinning: dict[str, Any] | None = None
+    bench_meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class AttributionResult(BaseModel):

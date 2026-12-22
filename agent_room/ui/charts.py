@@ -860,3 +860,127 @@ def build_comparison_extras(
         **PLOTLY_LAYOUT_BASE,
     )
     return render_winner_banner(runs_meta), fig
+
+
+_LEADERBOARD_COLUMNS = [
+    "Model",
+    "Calls",
+    "p50 Lat (s)",
+    "p95 Lat (s)",
+    "Weighted tok/s",
+    "$/1k Visible",
+    "Reasoning %",
+    "Cache Hit %",
+    "Trunc %",
+    "T3 Pass %",
+    "T4 Survival %",
+    "T4 Rep Index",
+    "Judge Avg",
+]
+
+
+def _pct(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = (len(ordered) - 1) * (p / 100.0)
+    lo = int(idx)
+    hi = min(len(ordered) - 1, lo + 1)
+    frac = idx - lo
+    return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
+
+
+def build_benchmark_leaderboard_table(store: TelemetryStore) -> pd.DataFrame:
+    """Aggregate per-model latency, efficiency, truncation, and bench_scores into a leaderboard."""
+    runs = store.list_runs(limit=500)
+    if not runs:
+        return pd.DataFrame(columns=_LEADERBOARD_COLUMNS)
+
+    by_model: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        details = store.get_run_details(str(run["run_id"]))
+        if not details:
+            continue
+        for t in details["turns"]:
+            if t.get("role") not in _LLM_ROLES:
+                continue
+            mid = str(t.get("model_id") or "")
+            if not mid:
+                continue
+            acc = by_model.setdefault(
+                mid,
+                {
+                    "lats": [],
+                    "cost": 0.0,
+                    "prompt": 0,
+                    "cached": 0,
+                    "comp": 0,
+                    "reas": 0,
+                    "trunc": 0,
+                    "calls": 0,
+                    "t3": [],
+                    "t4_surv": [],
+                    "t4_rep": [],
+                    "judge": [],
+                },
+            )
+            acc["calls"] += 1
+            lat_s = float(t.get("latency_ms") or 0.0) / 1000.0
+            acc["lats"].append(lat_s)
+            acc["cost"] += float(t.get("cost_usd") or 0.0)
+            acc["prompt"] += int(t.get("prompt_tokens") or 0)
+            acc["cached"] += int(t.get("cached_tokens") or 0)
+            acc["comp"] += int(t.get("completion_tokens") or 0)
+            acc["reas"] += int(t.get("reasoning_tokens") or 0)
+            if str(t.get("finish_reason") or "") == "length":
+                acc["trunc"] += 1
+
+    for sc in store.list_bench_scores():
+        mid = str(sc.get("model_id") or "")
+        if not mid or mid not in by_model:
+            continue
+        m = sc.get("metrics") or {}
+        st = sc.get("scorer_type")
+        tid = str(sc.get("test_id") or "")
+        if st == "deterministic" and tid.startswith("T3_"):
+            if "pass_rate_pct" in m:
+                by_model[mid]["t3"].append(float(m["pass_rate_pct"]))
+        elif st == "deterministic" and tid.startswith("T4_"):
+            if "pinned_fact_survival_pct" in m:
+                by_model[mid]["t4_surv"].append(float(m["pinned_fact_survival_pct"]))
+            if "mean_max_repetition" in m:
+                by_model[mid]["t4_rep"].append(float(m["mean_max_repetition"]))
+        elif st == "blind_judge":
+            scores_map = (m.get("judgment") or {}).get("scores") or {}
+            vals = [
+                float(v)
+                for agent_scores in scores_map.values()
+                if isinstance(agent_scores, dict)
+                for v in agent_scores.values()
+                if isinstance(v, (int, float))
+            ]
+            if vals:
+                by_model[mid]["judge"].append(sum(vals) / len(vals))
+
+    rows: list[dict[str, Any]] = []
+    for mid, acc in sorted(by_model.items()):
+        total_lat = sum(acc["lats"])
+        vis = max(0, acc["comp"] - acc["reas"])
+        rows.append(
+            {
+                "Model": _short_model_name(mid),
+                "Calls": acc["calls"],
+                "p50 Lat (s)": round(_pct(acc["lats"], 50), 2),
+                "p95 Lat (s)": round(_pct(acc["lats"], 95), 2),
+                "Weighted tok/s": round(acc["comp"] / total_lat, 1) if total_lat > 0 else 0.0,
+                "$/1k Visible": round(acc["cost"] / vis * 1000.0, 5) if vis > 0 else 0.0,
+                "Reasoning %": round(acc["reas"] / acc["comp"] * 100.0, 1) if acc["comp"] > 0 else 0.0,
+                "Cache Hit %": round(acc["cached"] / acc["prompt"] * 100.0, 1) if acc["prompt"] > 0 else 0.0,
+                "Trunc %": round(acc["trunc"] / acc["calls"] * 100.0, 1) if acc["calls"] > 0 else 0.0,
+                "T3 Pass %": round(sum(acc["t3"]) / len(acc["t3"]), 1) if acc["t3"] else "—",
+                "T4 Survival %": round(sum(acc["t4_surv"]) / len(acc["t4_surv"]), 1) if acc["t4_surv"] else "—",
+                "T4 Rep Index": round(sum(acc["t4_rep"]) / len(acc["t4_rep"]), 3) if acc["t4_rep"] else "—",
+                "Judge Avg": round(sum(acc["judge"]) / len(acc["judge"]), 2) if acc["judge"] else "—",
+            }
+        )
+    return pd.DataFrame(rows)

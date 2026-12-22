@@ -525,6 +525,13 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
                 )
             replay_feed = gr.HTML(value=render_turn_feed([]))
 
+        with gr.Accordion("Model Card Benchmark Leaderboard", open=False):
+            refresh_leaderboard_btn = gr.Button("Refresh Leaderboard")
+            leaderboard_table = gr.Dataframe(
+                label="Per-Model Telemetry & Benchmark Scores",
+                interactive=False,
+            )
+
     return {
         "compare_selector": compare_selector,
         "select_latest_btn": select_latest_btn,
@@ -552,4 +559,6 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
         "replay_run_selector": replay_run_selector,
         "replay_slider": replay_slider,
         "replay_feed": replay_feed,
+        "refresh_leaderboard_btn": refresh_leaderboard_btn,
+        "leaderboard_table": leaderboard_table,
     }

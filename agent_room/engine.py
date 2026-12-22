@@ -446,6 +446,10 @@ async def _execute_agent_call(
     call_kwargs: dict[str, Any] = {"temperature": agent.temperature}
     if config.max_output_tokens is not None:
         call_kwargs["max_tokens"] = config.max_output_tokens
+    if config.reasoning_profile is not None:
+        call_kwargs["reasoning_profile"] = config.reasoning_profile
+    if config.provider_pinning is not None:
+        call_kwargs["provider_pinning"] = config.provider_pinning
     llm_res = await call_openrouter(client, agent.model_id, messages, **call_kwargs)
     if llm_res.error:
         return llm_res, _make_error_event(

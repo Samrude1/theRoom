@@ -205,6 +205,10 @@ async def _call_peer(
     kwargs: dict[str, Any] = {"temperature": temperature}
     if config.max_output_tokens is not None:
         kwargs["max_tokens"] = config.max_output_tokens
+    if config.reasoning_profile is not None:
+        kwargs["reasoning_profile"] = config.reasoning_profile
+    if config.provider_pinning is not None:
+        kwargs["provider_pinning"] = config.provider_pinning
     return await call_openrouter(client, model_id, messages, **kwargs)
 
 
@@ -276,7 +280,12 @@ async def run_peer_room(
             max_iterations=config.num_rounds,
         )
         opening_msgs = [
-            build_blind_opening_messages(config.topic, config.context, peer)
+            build_blind_opening_messages(
+                config.topic,
+                config.context,
+                peer,
+                system_override=config.system_override,
+            )
             for peer in config.peers
         ]
         opening_results = await asyncio.gather(
@@ -416,8 +425,8 @@ async def run_peer_room(
                 break
             tracker.summary.completed_iterations = round_num
 
-        # Phase 3: Separate Neutral Summarizer (runs if not halted/errored).
-        if final_status == "completed":
+        # Phase 3: Separate Neutral Summarizer (runs if enabled and not halted/errored).
+        if final_status == "completed" and config.enable_summary:
             halt = _check_halt(control, tracker, config)
             if halt:
                 final_status = halt

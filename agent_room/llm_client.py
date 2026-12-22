@@ -103,18 +103,25 @@ async def call_openrouter(
     max_tokens: int | None = None,
     max_retries: int = LLM_MAX_RETRIES,
     base_delay_seconds: float = LLM_RETRY_BASE_DELAY_SECONDS,
+    reasoning_profile: dict[str, Any] | None = None,
+    provider_pinning: dict[str, Any] | None = None,
 ) -> LLMCallResult:
     """Execute one OpenRouter chat completion with retry/backoff and usage telemetry.
 
     ``latency_ms`` reflects the final (successful or failing) attempt so that
     ``tokens_per_sec`` is never skewed by retry backoff sleeps.
     """
+    extra_body: dict[str, Any] = {"usage": {"include": True}}
+    if reasoning_profile is not None:
+        extra_body["reasoning"] = dict(reasoning_profile)
+    if provider_pinning is not None:
+        extra_body["provider"] = dict(provider_pinning)
     req_kwargs: dict[str, Any] = {
         "model": model_id,
         "messages": messages,  # type: ignore[arg-type]
         "temperature": temperature,
         "timeout": timeout,
-        "extra_body": {"usage": {"include": True}},
+        "extra_body": extra_body,
     }
     if max_tokens is not None:
         req_kwargs["max_tokens"] = int(max_tokens)

@@ -159,3 +159,20 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Expanded `agent_room/tests/test_peer_room.py` and created `agent_room/tests/test_report_charts.py`; updated `test_smoke.py` EU CSV 9-decimal expectation.
   - `compileall` clean; `pytest -c agent_room\pytest.ini agent_room\tests -v`: **29 passed in 15.51s** (0 warnings).
   - Added `docs/` to `.gitignore`.
+
+
+---
+
+### 2026-12-22 — Benchmark Suite (`agent_room_bench_v1`), Scorers, Blind Judge & Leaderboard
+- **Suite & Engine Hooks**:
+  - Created `agent_room/benchmarks/suite.json` (`T1`–`T6`, `homogenous_ab` & `mixed_seat_swap`, `blind_judge_rubric`).
+  - Extended `llm_client.py` with optional `reasoning_profile` & `provider_pinning` in `extra_body`.
+  - Extended `schemas.py`, `peer_prompts.py`, `peer_engine.py`, and `engine.py` for 1-round blind-only runs, `enable_summary=False`, `system_override`, and `bench_meta`.
+- **Scoring, Runner & Offline Re-Scoring**:
+  - Added additive `bench_scores` table + CRUD helpers to `telemetry.py`.
+  - Created `agent_room/bench_scoring.py` (prompt hash, `T3` strict JSON/abstention validator, `T4` pinned-fact survival + TF-IDF cosine repetition, speaking-order correlation, EN/FI parity).
+  - Created `agent_room/bench_runner.py` CLI (auto-scoring + `--dry-run`) and `agent_room/bench_rescore.py` CLI (`judge`, `ground_truth`, `summarizer`).
+- **UI & Verification**:
+  - Added **Model Card Benchmark Leaderboard** accordion to Tab 3 (`ui/{charts,tabs,handlers}.py`, `app.py`).
+  - Added `agent_room/tests/test_benchmarks.py` (5 tests).
+  - Verified `compileall` clean, `pytest`: **34 passed in 14.89s** (0 warnings), and `bench_runner.py --dry-run --preset homogenous_ab --tests T3,T1,T5 --repeats 1` exit 0.

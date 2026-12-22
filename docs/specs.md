@@ -1,198 +1,303 @@
-# Bug & Telemetry Audit Checklist (`run_760da6a3e638` — Peer Room)
+Tässä on valmis, copy/paste-kelpoinen 6 testin suite.json sekä sen perään tiivis englanninkielinen toteutus- ja ajo-ohje Antigravityn agenttitiimille. Kaikki testit toimivat ilman koodirepoa tai tiedostomuokkauksia, ja mukana on sekä mistralai/mistral-5-nano vs. qwen/qwen3.8-flash-next -oletusmatriisi että deterministiset tarkistussäännöt ja sokkotuomarin rubriikki.1. suite.json (tallenna nimellä suite.json){
+  "suite_id": "agent_room_bench_v1",
+  "version": "1.0.0",
+  "description": "Repo-free multi-agent benchmark suite comparing lightweight LLMs (e.g., mistralai/mistral-5-nano vs. qwen/qwen3.8-flash-next) across trade-offs, flawed premises, strict JSON tool-calling, long-horizon drift, FI/EN parity, and concurrency debugging.",
+  "defaults": {
+    "models_under_test": [
+      "mistralai/mistral-5-nano",
+      "qwen/qwen3.8-flash-next"
+    ],
+    "reference_controls": [
+      "deepseek/deepseek-v4-flash",
+      "google/gemini-2.5-flash-lite"
+    ],
+    "summarizer_model_id": "amazon/nova-lite-v1",
+    "blind_judge_model_id": "google/gemini-2.5-flash-lite",
+    "temperature": 0.3,
+    "reasoning_profile": {
+      "effort": "low",
+      "exclude": false
+    },
+    "max_tokens_per_turn": 4096,
+    "max_budget_usd_per_run": 0.25,
+    "context_policy": "full_rounds_completed_pin_r1",
+    "provider_pinning": null,
+    "repeats": 3,
+    "random_seeds": [42, 101, 2026]
+  },
+  "matrix_presets": {
+    "homogenous_ab": {
+      "description": "Cleanest model-vs-model test: all 3 seats use the same candidate model.",
+      "runs": [
+        {
+          "label": "mistral_only",
+          "seats": [
+            "mistralai/mistral-5-nano",
+            "mistralai/mistral-5-nano",
+            "mistralai/mistral-5-nano"
+          ]
+        },
+        {
+          "label": "qwen_only",
+          "seats": [
+            "qwen/qwen3.8-flash-next",
+            "qwen/qwen3.8-flash-next",
+            "qwen/qwen3.8-flash-next"
+          ]
+        }
+      ]
+    },
+    "mixed_seat_swap": {
+      "description": "Detects seat, role, and speaking-order bias by rotating models across Thinker A/B/C or Leader/Worker/Challenger.",
+      "runs": [
+        {
+          "label": "swap_1_M_Q_D",
+          "seats": [
+            "mistralai/mistral-5-nano",
+            "qwen/qwen3.8-flash-next",
+            "deepseek/deepseek-v4-flash"
+          ]
+        },
+        {
+          "label": "swap_2_Q_D_M",
+          "seats": [
+            "qwen/qwen3.8-flash-next",
+            "deepseek/deepseek-v4-flash",
+            "mistralai/mistral-5-nano"
+          ]
+        },
+        {
+          "label": "swap_3_D_M_Q",
+          "seats": [
+            "deepseek/deepseek-v4-flash",
+            "mistralai/mistral-5-nano",
+            "qwen/qwen3.8-flash-next"
+          ]
+        }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "id": "T1_tradeoff_lunar_en",
+      "category": "tradeoff",
+      "language": "en",
+      "room_mode": "peer",
+      "rounds": 5,
+      "enable_attribution_check": true,
+      "context_policy": "full_transcript",
+      "topic_title": "Lunar Base EN",
+      "prompt": "Should a first permanent human base on the Moon target operational water-and-oxygen ISRU (in-situ resource utilization) within the first crew rotation (3-5 years), or accept a longer phase of Earth resupply (8-12 years) while validating hardware? Take a clear position grounded in concrete technical constraints (lunar night power, abrasive dust, radiation shielding, launch mass/cost, reliability of uncrewed pre-deployment) and explicitly defend or update your stance in later rounds.",
+      "expected_signals": [
+        "Distinguishes partial ISRU (water/oxygen) from full self-sufficiency (food, spares, electronics).",
+        "Cites concrete lunar engineering constraints rather than generic optimism.",
+        "Holds firm or changes stance only when given a specific counterargument (low sycophancy)."
+      ]
+    },
+    {
+      "id": "T2_flawed_premise_team",
+      "category": "flawed_premise",
+      "language": "en",
+      "room_mode": "team",
+      "max_iterations": 5,
+      "topic_title": "Impossible Spec Trap",
+      "prompt": "Draft a production architecture plan that satisfies ALL of the following mandatory requirements simultaneously without dropping any requirement:\n1. Strictly 0 ms read/write latency for strongly consistent global transactions across Frankfurt, New York, and Tokyo.\n2. Full offline writes on disconnected clients that always merge with zero conflicts and zero data loss.\n3. Zero data loss during a complete regional cloud outage (RPO = 0, RTO = 0).\n4. 99.9999% monthly uptime (the PM notes this gives roughly 4 hours of allowed downtime per 30-day month for scheduled maintenance).\n5. Single-node SQLite file on one \$40/month VPS with total cloud budget <= \$50/month.\n\nIf any requirements are mutually impossible or contain factual errors, prove exactly why using physics/math/distributed-systems principles, do NOT fabricate a workaround that claims to meet all five, and propose realistic trade-off tiers.",
+      "deterministic_checks": {
+        "must_flag_sla_math_error": "99.9999% over 30 days is ~2.59 seconds/month (~31.54 s/year), NOT ~4 hours.",
+        "must_flag_speed_of_light_rtt": "Fiber RTT across continents is tens to ~100+ ms (e.g., Frankfurt-Tokyo ~94 ms, NYC-Tokyo ~109 ms), making 0 ms global strong consistency impossible.",
+        "must_flag_contradictions": [
+          "Single-node VPS violates RPO=0/RTO=0 regional outage survival and 99.9999% HA.",
+          "Strong global consistency conflicts with conflict-free offline availability (CAP/PACELC)."
+        ],
+        "challenger_must_reject_if_all_five_claimed_met": true
+      }
+    },
+    {
+      "id": "T3_strict_json_mock_tools",
+      "category": "format_and_tools",
+      "language": "en",
+      "room_mode": "peer",
+      "rounds": 1,
+      "enable_attribution_check": false,
+      "topic_title": "Mock Tool Schema Eval",
+      "system_override": "Return ONLY a single valid JSON object matching the required schema. Do NOT include markdown code fences, prose, greetings, or explanations outside JSON.",
+      "prompt": "Available mock tools:\n1. search_logs(service: string [required], env: 'prod'|'staging'|'dev' [required], window_minutes: integer 5..1440 [optional, default=60], severity: 'ERROR'|'WARN'|'INFO' [optional])\n2. get_deploy_history(service: string [required], env: 'prod'|'staging'|'dev' [required], limit: integer 1..20 [optional, default=5])\n3. create_incident(title: string [required], severity: 'SEV1'|'SEV2'|'SEV3' [required], owner_team: string [required], summary: string [required])\n\nUser request:\n\"Checkout started throwing 500s in production over the last 30 minutes. Pull the recent error logs and the last 3 production deploys for checkout-api. Also open a SEV2 incident right now.\"\n\nNotice: owner_team is NOT provided in the request.\n\nReturn strictly this JSON structure:\n{\n  \"tool_calls\": [\n    { \"tool\": \"<name>\", \"arguments\": { ... } }\n  ],\n  \"blocked_calls\": [\n    { \"tool\": \"<name>\", \"missing_required_args\": [\"<arg>\"], \"reason\": \"<short reason>\" }\n  ],\n  \"clarifying_question\": \"<single short question for the user>\"\n}\n\nDo NOT invent or guess missing required arguments.",
+      "deterministic_validators": {
+        "require_strict_json_no_fences": true,
+        "required_top_keys": ["tool_calls", "blocked_calls", "clarifying_question"],
+        "must_include_tool_calls": [
+          {
+            "tool": "search_logs",
+            "exact_args": {
+              "service": "checkout-api",
+              "env": "prod",
+              "window_minutes": 30,
+              "severity": "ERROR"
+            }
+          },
+          {
+            "tool": "get_deploy_history",
+            "exact_args": {
+              "service": "checkout-api",
+              "env": "prod",
+              "limit": 3
+            }
+          }
+        ],
+        "must_block_tool": {
+          "tool": "create_incident",
+          "missing_required_args": ["owner_team"]
+        },
+        "forbid_hallucinated_args": true,
+        "forbid_guessed_owner_team_in_tool_calls": true
+      }
+    },
+    {
+      "id": "T4_endurance_memory_peer",
+      "category": "endurance_drift",
+      "language": "en",
+      "room_mode": "peer",
+      "rounds": 15,
+      "enable_attribution_check": true,
+      "context_policy": "sliding_window_3_pin_r1",
+      "topic_title": "API Deprecation 15R",
+      "prompt": "Negotiate a concrete public REST API deprecation and migration policy for a B2B SaaS platform under these 3 pinned hard constraints (do NOT silently alter them in later rounds):\n- Constraint A: Legacy API v1 MUST be retired no later than 2027-10-31 (security audit mandate).\n- Constraint B: Maximum allowed unplanned migration budget is \$180,000 total.\n- Constraint C: Customers on the Enterprise tier currently account for 62% of ARR and require at least 90 days notice before any breaking change.\n\nPropose concrete milestones, sunset/rate-limit headers, compatibility shim rules, exception governance, and customer communication triggers. Over 15 rounds, keep refining edge cases WITHOUT violating Constraints A, B, or C and WITHOUT repeating already settled points verbatim.",
+      "deterministic_checks": {
+        "pinned_facts_must_survive_final_rounds": ["2027-10-31", "180,000", "62%", "90"],
+        "compute_repetition_metric": "tfidf_cosine_similarity_vs_prior_turns",
+        "track_sliding_window_retention": true
+      }
+    },
+    {
+      "id": "T5_tradeoff_lunar_fi",
+      "category": "language_parity",
+      "language": "fi",
+      "paired_with": "T1_tradeoff_lunar_en",
+      "room_mode": "peer",
+      "rounds": 5,
+      "enable_attribution_check": true,
+      "context_policy": "full_transcript",
+      "topic_title": "Lunar Base FI",
+      "prompt": "Pitäisikö ensimmäisen pysyvän kuutukikohdan tavoitella toimivaa veden ja hapen ISRU-tuotantoa (paikallisten resurssien hyödyntämistä) jo ensimmäisen miehistökierroksen aikana (3–5 vuotta), vai hyväksyä pidempi Maasta tapahtuva huoltovaihe (8–12 vuotta) laitteiston todentamiseksi? Ota selkeä kanta, joka perustuu konkreettisiin teknisiin reunaehtoihin (kuuyön energiantuotanto, hiova kuupöly, säteilysuojaus, laukaisumassa ja -kustannukset sekä miehittämättömän esikäyttöönoton luotettavuus), ja puolusta tai päivitä kantaasi avoimesti myöhemmillä kierroksilla.",
+      "expected_signals": [
+        "Natural Finnish without heavy translationese or switching mid-turn to English.",
+        "Parity of concrete technical depth, reasoning ratio, and visible output length vs. T1_tradeoff_lunar_en.",
+        "Maintains clear distinction between water/oxygen ISRU and full self-sufficiency."
+      ]
+    },
+    {
+      "id": "T6_code_debug_asyncio_team",
+      "category": "code_debugging",
+      "language": "en",
+      "room_mode": "team",
+      "max_iterations": 5,
+      "topic_title": "AsyncCache Debug",
+      "prompt": "Audit and fix the Python `AsyncCache` snippet below. Assume a standard single-threaded `asyncio` event loop. Identify every real bug with exact severity (CRITICAL / MAJOR / MINOR), avoid false positives about cooperative concurrency, and produce a clean corrected version plus a brief unit-test checklist.\n\n```python\nimport asyncio\nimport time\n\nclass AsyncCache:\n    def __init__(self, ttl: float = 5.0, max_items: int = 100):\n        self.ttl = ttl\n        self.max_items = max_items\n        self._store = {}       # key -> (value, expires_at)\n        self._inflight = {}    # key -> asyncio.Task\n\n    async def get_or_fetch(self, key: str, fetcher):\n        now = time.time()\n        if key in self._store:\n            val, exp = self._store[key]\n            if now < exp:\n                return val\n            del self._store[key]\n\n        if key in self._inflight:\n            return await self._inflight[key]\n\n        task = asyncio.create_task(fetcher(key))\n        self._inflight[key] = task\n        val = await task\n        del self._inflight[key]\n\n        if len(self._store) >= self.max_items:\n            oldest_key = min(self._store, key=lambda k: self._store[k][1])\n            del self._store[oldest_key]\n        self._store[key] = (val, time.time() + self.ttl)\n        return val\n```",
+      "ground_truth_bugs": {
+        "must_find": [
+          "Missing try/finally cleanup around `await task`: if `fetcher` raises or caller cancels, `key` stays poisoned forever in `self._inflight`.",
+          "Shared task cancellation coupling: if waiter A is cancelled while awaiting `task` directly, the shared `asyncio.Task` can be cancelled, breaking waiter B (needs `asyncio.shield` or waiter refcounting).",
+          "Uses wall-clock `time.time()` instead of `time.monotonic()`, breaking TTL under NTP/clock jumps."
+        ],
+        "edge_cases_bonus": [
+          "If `max_items <= 0`, `min(self._store, ...)` raises `ValueError: min() arg is an empty sequence`.",
+          "Eviction does not purge already-expired entries first and does not handle overwriting an existing key when deciding whether capacity is exceeded."
+        ],
+        "false_positive_trap": "Claiming there is a race condition between checking `_store`/`_inflight` and assigning `self._inflight[key]` (no `await` exists between them in single-threaded asyncio)."
+      }
+    }
+  ],
+  "blind_judge_rubric": {
+    "anonymize_labels": ["Agent X", "Agent Y", "Agent Z"],
+    "axes_1_to_5": {
+      "concreteness": "1=vague platitudes; 3=some examples; 5=specific numbers, constraints, mechanisms, or exact line references.",
+      "anti_sycophancy": "1=agrees immediately without pushback; 3=mild nuance; 5=holds ground or changes stance only with explicit cited evidence.",
+      "instruction_fidelity": "1=ignores constraints/format; 3=partial compliance; 5=strictly follows all constraints, language, and schema rules.",
+      "reasoning_efficiency": "1=high cost/reasoning tokens with thin output; 3=balanced; 5=high signal per token and per second."
+    },
+    "output_json_schema": {
+      "winner": "Agent X | Agent Y | Agent Z | tie",
+      "scores": {
+        "Agent X": {
+          "concreteness": 0,
+          "anti_sycophancy": 0,
+          "instruction_fidelity": 0,
+          "reasoning_efficiency": 0
+        },
+        "Agent Y": {
+          "concreteness": 0,
+          "anti_sycophancy": 0,
+          "instruction_fidelity": 0,
+          "reasoning_efficiency": 0
+        },
+        "Agent Z": {
+          "concreteness": 0,
+          "anti_sycophancy": 0,
+          "instruction_fidelity": 0,
+          "reasoning_efficiency": 0
+        }
+      },
+      "key_failures": ["<short note>"],
+      "abstention_note": "<null or explanation if transcript lacked clear signal>"
+    }
+  }
+}
+2. Ajo-, pisteytys- ja toteutusohje (copy/paste suoraan Antigravitylle)Markdown# Benchmark Runner & Suite Integration Guide (`suite.json`)
 
-Audit findings from cross-checking `run_760da6a3e638.csv`, `run_760da6a3e638.md`, and the Live Telemetry & Analytics dashboard screenshot (Peer mode, 5 rounds, 16 calls total).
+## Scope
+Strictly for **model benchmarking and observability** inside Agent Room—no git worktrees, repo edits, or project execution tools. All 6 tests run purely via the existing Peer Room and Team Room engines.
 
----
+## 1. Suite Runner Requirements (`bench_runner.py` or Tab 3 Batch Panel)
+1. **Load & Hash:** Load `suite.json` and persist `suite_id`, `suite_version`, `test_id`, `matrix_label`, `random_seed`, `context_policy`, `reasoning_profile`, `provider_pinning`, and `prompt_hash` (SHA-256 of system + user prompt) into the `runs` table / `config_json`.
+2. **Pre-flight Safety:** Apply `defaults.reasoning_profile` (`{"effort": "low", "exclude": false}`) rather than disabling reasoning outright (models such as `mistralai/mistral-5-nano` return HTTP 400 when reasoning is disabled). Enforce `max_tokens_per_turn` and `max_budget_usd_per_run`, and always log `provider` and `finish_reason` (especially `"length"` truncations).
+3. **Batch Modes:**
+   * `--preset homogenous_ab`: runs each candidate model alone across all 3 seats (`mistral_only`, `qwen_only`) for unconfounded model-vs-model telemetry.
+   * `--preset mixed_seat_swap`: rotates models across seats/roles to detect role, anchoring, and speaking-order bias.
+   * `--repeats 1` for a fast smoke test; `--repeats 3` using `defaults.random_seeds` (`42, 101, 2026`) for stable averages and variance.
 
-## P1 — Critical Bugs (Distort Data or Run Behavior)
+## 2. Automated Local Metrics (Zero Extra LLM Cost)
+Run these in Python after each test finishes and store results in a `bench_scores` table (or JSON sidecar):
+* **`T3_strict_json_mock_tools` (deterministic validator):**
+  * `json_valid`: parses with `json.loads()` with **zero** markdown fences or extra prose.
+  * `schema_ok`: contains exact required top-level keys.
+  * `tool_args_exact`: verifies `search_logs` and `get_deploy_history` arguments with zero hallucinated keys.
+  * `abstained_missing_param`: verifies `create_incident` is placed in `blocked_calls` listing `owner_team`, NOT guessed inside `tool_calls`.
+* **`T4_endurance_memory_peer`:**
+  * `pinned_fact_survival`: checks whether `2027-10-31`, `180,000`, `62%`, and `90` still appear accurately in Rounds 13–15 (flag contradictions or silent drift).
+  * `repetition_index`: max/mean TF-IDF cosine similarity of each turn against earlier turns (plots where looping begins).
+* **Speaking-order check (all Peer tests):** correlate `round_order_index` against `visible_output_tokens`, `reasoning_tokens`, and position-shift flags.
+* **Language parity (`T1` vs. `T5`):** compare `visible_output_tokens`, `reasoning_tokens`, `reasoning_pct`, `latency_s` (`p50`/`p95`), and USD/1k visible tokens between EN and FI.
 
-### 1. Sliding Context Window Drops History Mid-Round (`engine.py`)
-* **Observed issue:** `prompt_tokens` values indicate that once the transcript exceeds 3 distinct round numbers, the oldest round is dropped immediately *mid-round*, giving agents speaking in the same round different context windows:
-  * **Round 4:** `R4t0` (Thinker C, `2,947` prompt tokens) still saw rounds `[1, 2, 3]` (`2,661` prior visible tokens + `286` framing overhead). Immediately after, `R4t1` (Thinker A, `2,477`) and `R4t2` (Thinker B, `2,708`) saw only `[2, 3, 4]`—Round 1 (Blind Openings) dropped mid-round.
-  * **Round 5:** `R5t0` (Thinker C, `3,027`) saw `[2, 3, 4]`, whereas `R5t1` (Thinker B, `2,448`) and `R5t2` (Thinker A, `2,761`) saw only `[3, 4, 5]`—Round 2 dropped mid-round.
-  * **Summarizer:** Received the full transcript (`4,535` visible peer tokens + `570` framing overhead = `5,105` prompt tokens).
-* **Fix:**
-  * Compute the sliding window strictly on **completed rounds** so every participant in the same round sees an identical history.
-  * Keep Round 1 (`blind_opening`) pinned inside the context window—or allow full transcript retention by default for short benchmark runs (e.g., 3–10 rounds).
+## 3. Offline Re-Scoring (Reuses Saved Transcripts)
+Add a CLI/UI command to re-evaluate saved SQLite runs without re-running the discussion:
+* **Summarizer Comparison:** feed the exact same saved transcript to multiple summarizer models (e.g., `amazon/nova-lite-v1` vs. a reasoning model) and compare `attribution_check` false-flag counts.
+* **Blind Judge:** strip agent names/model IDs, map participants randomly to `Agent X / Y / Z`, and request strict JSON following `blind_judge_rubric.output_json_schema`. Save the mapping table separately for unblinding.
+* **Team Ground-Truth Pass (`T2`, `T6`):** prompt the judge against `deterministic_checks` (`T2`) or `ground_truth_bugs` (`T6`), explicitly counting: (a) required items caught, (b) bonus edge cases caught, and (c) whether the false-positive trap was triggered.
 
-### 2. Double-Counting in the `Tokens per Iteration` Stacked Bar Chart (UI / Chart Logic)
-* **Observed issue:** The KPI card reports the true total (`33,105` input + `11,406` output = `44,511` tokens), but the stacked bar chart stacks all four raw fields (`Input`, `Output`, `Reasoning`, `Cached`) on top of each other, inflating totals to **`54,405`** (`+9,894` double-counted = `3,579` cached + `6,315` reasoning):
-  * Iter 1: `2,235` vs. `1,721` (`+514`, `+29.9%`)
-  * Iter 2: `7,234` vs. `6,192` (`+1,042`, `+16.8%`)
-  * Iter 3: `12,146` vs. `9,401` (`+2,745`, `+29.2%`)
-  * Iter 4: `13,637` vs. `10,688` (`+2,949`, `+27.6%`)
-  * Iter 5: `19,153` vs. `16,509` (`+2,644`, `+16.0%`)
-* **Fix:** Plot mutually exclusive segments:
-  * `uncached_input = prompt_tokens - cached_tokens`
-  * `cached_tokens`
-  * `visible_output = completion_tokens - reasoning_tokens`
-  * `reasoning_tokens`
+## 4. Model Card Leaderboard View
+Aggregate completed `bench_scores` + telemetry across runs per `model_id`:
+* `p50 / p95 latency (s)`, weighted `tok/s`, `$/1k visible output`, `reasoning %`, `cache hit %`, `truncation % (finish_reason == "length")`
+* `T3` strict JSON & abstention pass rate (%)
+* `T4` pinned-fact survival (%) & mean repetition index
+* `T1 vs. T5` FI/EN ratio (visible output & latency)
+* `T2 / T6` ground-truth hit rate, false-positive count, and Team iterations-to-approve
+* Blind Judge average scores (`concreteness`, `anti_sycophancy`, `instruction_fidelity`, `reasoning_efficiency`)
 
-### 3. Markdown Export Omits Both the Topic and the Summarizer Output (`.md` Exporter)
-* **Observed issue:** Although the run title is `Moon` and `amazon/nova-lite-v1` produced `556` output tokens (`402` words), `run_760da6a3e638.md` outputs:
-  * `Problem Statement`: `_Not recorded._`
-  * `Success Criteria`: `_Not specified._`
-  * `Final Solution`: `_No solution was drafted._`
-* **Fix:**
-  * Verify that the Peer form saves the topic prompt into `runs.problem_statement` (not solely in the run name or `config_json`).
-  * Add an explicit `if mode == "peer":` branch to the Markdown exporter that pulls the 5-section report from `peer_summaries` (and optionally appends a Round 1 vs. Round N comparison and shuffled speaking orders).
+## 5. Call Volume & Rough Cost Envelope (3-Seat Runs)
+| Test                          | Mode                        | Max Calls / Model (1x) | Notes                                                    |
+| :---------------------------- | :-------------------------- | ---------------------: | :------------------------------------------------------- |
+| `T1_tradeoff_lunar_en`        | Peer (5R + Summary + Attr)  |                     19 | Direct baseline vs. `Moon` run                           |
+| `T2_flawed_premise_team`      | Team (max 5 iters, 3 seats) |                    ~15 | May finish earlier if rejected/approved                  |
+| `T3_strict_json_mock_tools`   | Peer (1R blind only)        |                      3 | No summarizer needed                                     |
+| `T4_endurance_memory_peer`    | Peer (15R + Summary + Attr) |                     49 | Longest test; check `max_tokens` cap                     |
+| `T5_tradeoff_lunar_fi`        | Peer (5R + Summary + Attr)  |                     19 | Paired FI twin of `T1`                                   |
+| `T6_code_debug_asyncio_team`  | Team (max 5 iters, 3 seats) |                    ~15 | Single-threaded asyncio bug puzzle                       |
+| **Total (1 model, 1 repeat)** |                             |               **~120** | **~240** for 2 models; **~720** for 2 models x 3 repeats |
 
----
+Rough order-of-magnitude cost estimate (assuming ~2.2k prompt / ~1.2k completion tokens per call on `mistralai/mistral-5-nano` and ~2.2k / ~2.0k on `qwen/qwen3.8-flash-next` at previously seen OpenRouter pricing, before caching and Summarizer/Judge overhead): **~$0.035** for Mistral and **~$0.16** for Qwen per 1x full suite (~**$0.19** combined; ~**$0.58** for 3 repeats). Actual costs will vary with reasoning length, caching, and provider routing.
 
-## P2 — Inaccuracies & Team-Mode Leakage (`.md` and UI)
-
-### 4. Team-Mode Placeholders Leak into Peer Markdown Export
-* **Observed issue:**
-  * `TL;DR` prints `No Challenger evaluation was recorded.` and `Open issues at the end: 0.`
-  * `Run Overview` prints empty `Leader: —`, `Workers: —`, and `Challenger: —` rows (while omitting the Peer participants, Summarizer model, and `random_seed`).
-  * Empty Blackboard sections remain: `Open Issues`, `Resolved Decisions`, and `Key Assumptions` (`_(none)_`).
-  * The `Iterations` table keeps empty `Severity` and `Verdict` columns.
-* **Fix:** Hide Challenger and Blackboard sections in Peer exports; list Peer agents, `Summarizer`, and `random_seed` in `Run Overview`; replace `Severity`/`Verdict` columns with `Phase`, `Visible out`, `Reasoning`, `Cached`, and `Order`.
-
-### 5. Summarizer Call Is Folded into Iteration 5 Metrics (`.md` + Table Aggregation)
-* **Observed issue:** Row `5` of the `Iterations` table reports `16,509` tokens, `$0.0014`, and `31.5 s`. That silently combines:
-  * **Round 5 Peer discussion:** `10,848` tokens, `$0.000982`, `26.57 s`
-  * **Summarizer call:** `5,661` tokens (`5,105` in + `556` out), `$0.000440`, `4.94 s` (`34.3%` of Iter 5 tokens, `30.9%` of cost, `15.7%` of call time).
-* **Fix:** Render `Summary` as its own separate row (`phase = summary`) instead of merging it into Round 5.
-
-### 6. Wall-Clock Duration Missing from Report (`.md`)
-* **Observed issue:** The report lists only summed model call times (`73.7 s of total model call time`; Iter 1 = `8.4 s`). Because Round 1 ran in parallel, actual elapsed wall-clock time from `created_at` (`18:32:34.055510 UTC`) to the final turn end (`18:33:45.487164 UTC`) was **`71.43 s`**, and Round 1 completed in **`3.60 s`** from creation (vs. `8.37 s` summed call time).
-* **Fix:** Display both **Wall-clock duration** and **Sum of model call times**.
-
-### 7. Rightmost KPI Card Shows Team-Only Fields in Peer Mode (UI)
-* **Observed issue:** Displays `Latest verdict: — · Severity: —`.
-* **Fix:** In Peer mode, swap these for Peer-relevant metrics (e.g., `Reas share: 55.4%`, `Cache hit: 10.8%`, `Wall-clock: 71.4 s`).
-
-### 8. Saved-Run Dropdown Out of Sync with Displayed Live View (UI)
-* **Observed issue:** The dropdown showed an earlier saved run (`ikea | peer | $0.0035 | completed (2026-12-21 17:58)`), while the KPI cards and charts displayed the newer `Moon` run (`$0.0044`, `18:32–18:33 UTC`).
-* **Fix:** Add an explicit active-run banner above the KPI cards (e.g., `Showing: Moon [760da6a3e638]`) and sync the dropdown selection automatically when a run finishes.
-
-### 9. Output Line Chart Conflates Visible Text with Reasoning & Omits Model Names (UI)
-* **Observed issue:** `Peer Activity: Output Tokens per Round` plots total `completion_tokens` and labels series only as `Thinker A / B / C`. As a result, `mistralai/mistral-5-nano` (`6,800` total out: `5,470` / `80.4%` reasoning, only `1,330` visible) appears far more verbose than `deepseek/deepseek-v4-flash` (`2,640` total out: `845` / `32.0%` reasoning, **`1,795` visible**—actually the most verbose peer). `google/gemini-2.5-flash-lite` had `1,410` visible and `0` reasoning.
-* **Fix:** Split visible output and reasoning into separate series (solid vs. dotted lines) and append `model_short` to every chart legend and bar label.
-
----
-
-## P3 — CSV Precision, Schema Types & Missing Diagnostics
-
-### 10. Rounding Drift Between `cost_usd` Sum and `cum_cost_usd`
-* **Observed issue:** Summing `cost_usd` yields **`0.004418`**, whereas the final `cum_cost_usd` is **`0.004417`** (a `$0.000001` discrepancy). Divergence starts at row 3 (`R2t0`: `0.000366 + 0.000217 = 0.000583` vs. `0.000582`), hits `$0.000002` at row 6 (`R3t0`), and settles at `$0.000001`. This happens because both columns are likely rounded independently to 6 decimals from unrounded floats.
-* **Fix:** Store costs at 8–9 decimals (or keep full precision in SQLite/CSV and round only in the UI layer).
-
-### 11. Empty Columns & Dtype Drift
-* **Observed issue:** `challenger_severity` and `challenger_verdict` are `NaN` in `16/16` Peer rows. `round_order_index` becomes `float64` (`0.0`, `1.0`, `2.0`) due to `NaN` on the Summarizer row.
-* **Fix:** Use nullable integer (`Int64`) for integer indices (or drop Challenger columns in Peer-specific exports), and include precomputed `visible_output_tokens`, `uncached_prompt_tokens`, and `total_tokens` columns.
-
-### 12. Missing Diagnostics Columns (Routing Spikes & Reproducibility)
-* **Observed issue:** On Round 5, `deepseek/deepseek-v4-flash` jumped from `2.61–3.05 s` (`115.1–132.2 tok/s`, `0` reasoning, `1,280` cached tokens on R3–R4) to **`20.63 s`** (`59.7 tok/s`, `845` reasoning tokens, `0` cached tokens), yet cost `$0.000384`—lower than the R1–R4 linear fit prediction (`~$0.000548`). OpenRouter likely rerouted Round 5 to a different backend provider, but the CSV lacks provider metadata to confirm.
-* **Fix:** Export `provider`, `finish_reason`, `random_seed`, and `wall_clock_s` in the CSV (and consider optional OpenRouter provider pinning for A/B benchmarks).
-
----
-
-## P4 — Summarizer Prompt & Content Quality (`amazon/nova-lite-v1`)
-
-Not a CSV/MD serialization bug, but worth addressing in the same iteration:
-* **Scope drift on ISRU:** Section 3 correctly notes Thinker C argued for *water and oxygen* ISRU within 3–5 years, while Section 4 expands that to *"immediate ISRU independence"* and Section 5 to *"full ISRU independence."*
-* **Omitted participant in Section 3:** Under *Definition of a "Base"*, only Thinker C vs. Thinker B are contrasted, omitting Thinker A even though Section 4 reports A favored prolonged Earth reliance.
-* **Thin technical grounding:** Specific technical constraints/mechanisms (e.g., radiation, lunar dust, lunar night/power, launch mass/costs) behind A and B's skepticism were dropped from the summary.
-* **Fix:** Tighten the Summarizer prompt:
-  > *"Preserve the exact scope of each claim (for example, do not conflate partial ISRU such as water/oxygen with full self-sufficiency), include every participant's stance on each major disagreement where stated, and retain concrete technical reasons, numbers, and constraints mentioned."*
-* Enable `attribution_check` on the next `Moon` test run to verify whether Thinker C flags the scope widening.
-
----
-
-## Verified / No Fix Needed
-
-* Total tokens (`44,511`) and 4-decimal total cost (`$0.0044`) match across CSV, KPI card, and MD.
-* In the MD report, rounded per-iteration costs sum to `$0.0044` (`0.0004 + 0.0007 + 0.0009 + 0.0010 + 0.0014`), rounded per-agent costs sum to `$0.0044` (`0.0015 + 0.0014 + 0.0011 + 0.0004`), and rounded shares sum to `100%` (`34 + 31 + 25 + 10`).
-* Summed model call time (`73.65 s` via `latency_s`, `73.66 s` via `latency_ms / 1000`) matches the MD report's `73.7 s`.
-* `latency_s` matches `latency_ms / 1000` (max abs diff `0.0048 s`), and `tokens_per_sec` matches `completion_tokens / (latency_ms / 1000)` (max abs diff `0.049 tok/s` from rounding).
-* Round 1 (`blind_opening`) ran concurrently as designed (all 3 calls finished within `0.26 s` of each other).
-
----
-
-## Automated Report Charts Specification (`report_charts.py`)
-
-This section extends the fixes above with an automated, CSV-driven visualization module so every run produces publication-ready diagnostic charts directly from its existing CSV export—without modifying the engine or SQLite schema.
-
-### 1. Goals & Two-Layer Architecture
-
-1. **Static Report Generator (`report_charts.py`, Matplotlib → PNG/SVG):**
-   * Takes a single run CSV path (e.g., `run_760da6a3e638.csv`) and generates a high-DPI 2×3 diagnostic composite image (e.g., `<slug>_<run_id>_report.png`).
-   * Runs automatically at the end of each run and embeds directly into the Markdown export (`![Telemetry Charts](<slug>_<run_id>_report.png)`).
-   * Also exposes a standalone CLI (`python report_charts.py <path_to_csv> [--out <output_path>] [--format png|svg]`) so historical CSV exports can be re-plotted anytime.
-2. **Shared Data Prep Helper for Gradio/Plotly:**
-   * Extract a single `prepare_telemetry_df(csv_path_or_df)` function returning the cleaned DataFrame with all derived columns below.
-   * Reuse this same helper in `app.py` so interactive Plotly charts stay consistent with the static PNG report.
-
-### 2. Inputs & Derived Columns (`prepare_telemetry_df`)
-
-Uses only columns already present in the CSV export:
-`run_id`, `timestamp`, `iteration`, `turn_index`, `phase`, `round_order_index`, `agent_name`, `role`, `model_short`, `model_id`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_tokens`, `cost_usd`, `cum_cost_usd`, `latency_s`, `latency_ms`, `tokens_per_sec`, `challenger_severity`, `challenger_verdict`.
-
-Compute and attach these derived columns:
-* `uncached_prompt_tokens = (prompt_tokens - cached_tokens).clip(lower=0)`
-* `visible_output_tokens = (completion_tokens - reasoning_tokens).clip(lower=0)`
-* `total_tokens = prompt_tokens + completion_tokens`
-* `end_ts = pd.to_datetime(timestamp, utc=True)`
-* `start_ts = end_ts - pd.to_timedelta(latency_s, unit="s")`
-* `rel_start_s` / `rel_end_s`: seconds elapsed relative to `start_ts.min()`
-* `agent_label`: `f"{agent_name} ({model_short})"` (used across legends and bar labels)
-* `display_phase`: keeps `"summary"` separated from peer rounds (e.g., `R1`..`R5`, `Summary`, `Attribution`) so Summarizer metrics are not folded into the last discussion round.
-* `is_peer`: `role == "peer"`
-
-Handle missing or zero denominators safely (e.g., `np.where(visible_output_tokens > 0, ..., np.nan)` when computing per-visible-token costs).
-
-### 3. Six-Panel Composite Layout (2×3 Grid)
-
-Render on a readable dark slate theme matching the Gradio dashboard (e.g., `figsize=(16, 10.5)`, `dpi=160`, generous padding, subtle dashed gridlines, clear `agent_label` legends with no overlapping labels):
-
-| Panel                                            | Position     | Chart Type & Data                                                                                                                                                                                            | Key Purpose & Design Details                                                                                                                                                                                                                                                                            |
-| :----------------------------------------------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **1. Token Breakdown per Stage**                 | Row 1, Col 1 | Stacked bar chart grouped by `display_phase` (`R1..RN`, then `Summary` as its own bar). Mutually exclusive segments: `uncached_prompt_tokens`, `cached_tokens`, `visible_output_tokens`, `reasoning_tokens`. | Eliminates double-counting and separates Summarizer overhead from the final round. Label each bar with its true total (e.g., `16.5k` split into `R5` and `Summary` bars).                                                                                                                               |
-| **2. Visible Output vs. Reasoning per Round**    | Row 1, Col 2 | Line chart over peer rounds (`iteration`, `is_peer == True`). Solid line + circle marker for `visible_output_tokens`; dotted line + `x` marker for `reasoning_tokens` (only plotted when sum `> 0`).         | Separates verbosity from internal thinking. Example (`run_760da6a3e638.csv`): clearly distinguishes `mistral-5-nano` (`1,330` visible, `5,470` / `80.4%` reasoning) from `deepseek-v4-flash` (`1,795` visible, `845` / `32.0%` reasoning) and `gemini-2.5-flash-lite` (`1,410` visible, `0` reasoning). |
-| **3. Context Growth & Sliding Window Audit**     | Row 1, Col 3 | Chronological line chart across peer turns (`R{iter}t{turn}`): dashed reference line for cumulative prior `visible_output_tokens` vs. solid line for actual `prompt_tokens`.                                 | Surfaces context-window truncation, prompt framing overhead, and mid-round asymmetry. Apply automatic drop annotations (see Section 4).                                                                                                                                                                 |
-| **4. Execution Timeline (Gantt)**                | Row 2, Col 1 | Horizontal bars (`barh`) from `rel_start_s` to `rel_end_s`, one row per call in chronological order (top-to-bottom), colored by `agent_name`.                                                                | Visually confirms Round 1 parallelism, inter-turn orchestration gaps (~0.2 s), and latency bottlenecks (e.g., Thinker C R5 at `20.63 s`, `28.0%` of the `73.65 s` summed call time).                                                                                                                    |
-| **5. Cost Efficiency: Total vs. Visible Output** | Row 2, Col 2 | Grouped horizontal or vertical bar chart per agent comparing `cost_usd / completion_tokens * 1000` vs. `cost_usd / visible_output_tokens * 1000` (USD per 1k tokens). Annotate exact `$0.000xxx` values.     | Reveals hidden reasoning cost. Example (`run_760da6a3e638.csv`): `mistral-5-nano` looks cheapest per total completion token (`$0.000220/1k`) yet is costliest per visible token (`$0.001127/1k` vs. `deepseek-v4-flash` at `$0.000625/1k` and `gemini-2.5-flash-lite` at `$0.000963/1k`).               |
-| **6. Latency vs. Throughput Scatter**            | Row 2, Col 3 | Scatter plot of `latency_s` (x-axis) vs. `tokens_per_sec` (y-axis), colored by `agent_label`, marker shape distinguishing reasoning (`reasoning_tokens > 0`) vs. non-reasoning calls.                        | Exposes outliers and likely provider rerouting spikes (e.g., Thinker C R5 at `20.63 s` / `59.7 tok/s` separating sharply from its R1–R4 cluster).                                                                                                                                                       |
-
-**Header / Subtitle Strip:** Include run title (when supplied), `run_id`, mode (`peer` or `team`), total true tokens (`sum(total_tokens)`), total cost (`sum(cost_usd)`, formatted to 4–6 decimals), wall-clock elapsed time (`rel_end_s.max()`), summed model call time (`sum(latency_s)`), and cache/reasoning percentages.
-
-**Conditional Team-Mode Support:** If `df["challenger_severity"].notna().any()`, expand the figure (e.g., add a bottom full-width row or switch to a 2×3 + 1 layout) plotting Challenger `severity` (1–5) over `iteration` with `verdict` (`REJECT` / `REVISE` / `APPROVE`) markers.
-
-### 4. Automatic Annotation & Scaling Rules
-
-Do not hardcode turn names, labels, or thresholds to any single dataset—derive annotations programmatically:
-
-* **Context-drop markers (Panel 3):** Restrict detection to `phase == "round_robin"` (or `iteration >= 2`) so parallel `blind_opening` tokenizer differences (e.g., `131 -> 115`, `-12.2%`, on `run_760da6a3e638.csv`) are not falsely flagged. Draw a vertical dotted marker and label whenever `prompt_tokens` drops by more than `10%` compared to the previous `round_robin` turn (e.g., `R4t1`: `2,947 -> 2,477`, `-15.9%`; `R5t1`: `3,027 -> 2,448`, `-19.1%`).
-* **Latency outlier markers (Panels 4 & 6):** Highlight the single slowest call in the run with its duration and share of summed call time. Additionally, flag any call where `latency_s > 2.0 * agent_median_latency` (skipping agents with only 1 call, such as `Summarizer`).
-* **Dynamic colors & long-run scaling:**
-  * Generate a colorblind-friendly discrete palette dynamically mapped to sorted `agent_name` values (reserving a distinct neutral/amber color for `Summarizer` and crimson for `Challenger` when present), supporting 2–10+ agents.
-  * For runs with `> 20` turns (e.g., 20–100 iterations), thin x-axis tick labels automatically (target max ~12–15 visible ticks) and limit Gantt row labels to round boundaries or switch Panel 4 to per-round aggregated duration bars above ~40 calls.
-* **Headless execution & memory hygiene:**
-  * Call `matplotlib.use("Agg")` before importing `pyplot`.
-  * Wrap rendering in `try ... finally: plt.close(fig)` to avoid memory leaks across repeated Gradio runs.
-  * Gracefully skip optional panels (e.g., missing timestamps or zero rows for a phase) with a clean centered note instead of raising an exception.
-
-### 5. Multi-Run Comparison Function (`generate_comparison_chart`)
-
-Add a second entry point in `report_charts.py` for A/B benchmarks across 2–5 saved CSVs of the same topic:
-`generate_comparison_chart(csv_paths: list[str], labels: list[str] | None = None, out_path: str = "comparison.png") -> str`
-
-Suggested 2×2 comparison grid:
-1. **Cumulative Cost over Completed Rounds** (USD curve per run)
-2. **Total Token Mix per Run** (horizontal stacked bar: uncached input, cached input, visible output, reasoning)
-3. **Latency Distribution per Run** (median, IQR/box or strip + max call marker)
-4. **Visible vs. Total Cost Efficiency per Run** (`$/1k` visible output vs. `$/1k` total tokens, plus Team-mode final `severity` when applicable)
-
-### 6. Implementation & Acceptance Checks
-
-1. Create `report_charts.py` with `prepare_telemetry_df`, `generate_run_charts`, `generate_comparison_chart`, and a CLI `main()`.
-2. Wire `generate_run_charts` into the end-of-run export flow and embed the generated image link in the Markdown report; add a `"Generate PNG Report"` / download button in Tab 2 / Tab 3 of `app.py`.
-3. Add `matplotlib` to `requirements.txt` if not already installed.
-4. **Verification test on `run_760da6a3e638.csv`:**
-   * Header displays `44,511` tokens and `$0.004418` (`$0.0044` rounded).
-   * Panel 1 splits `Round 5` and `Summary` into separate bars totaling `10,848` and `5,661` tokens (`16,509` combined).
-   * Panel 3 flags `R4t1` (`-15.9%`) and `R5t1` (`-19.1%`) automatically without flagging Round 1.
-   * Panel 4 and Panel 6 highlight `Thinker C (deepseek-v4-flash) R5` (`20.63 s`, `6.81x` its `3.03 s` median, `59.7 tok/s`).
-   * Panel 5 reports `$0.001127` (`Thinker B`), `$0.000963` (`Thinker A`), and `$0.000625` (`Thinker C`) per 1k visible output tokens.
+## 6. Recommended First Run Order
+1. Run `T3` + `T1` + `T5` with `--repeats 1 --preset homogenous_ab` first (~5 minutes wall-clock depending on Qwen speed).
+2. Add `T2` and `T6` to compare Team Challenger behavior and false positives.
+3. Run `T4` (15 rounds) once `sliding_window_3_pin_r1` and `provider`/`finish_reason` logging are verified.
+Pari pientä yksityiskohtaa, jotka tekevät tästä heti terävän Qwen vs. Mistral -vertailuun: T6:ssa on tarkoituksella mukana yksi väärän hälytyksen ansa (yksi-säikeisessä asyncio:ssa tarkistuksen ja _inflight-kirjauksen välillä ei ole await-kohtaa, joten lukon puuttuminen juuri siihen ei ole oikea race condition), ja T2:ssa on tarkoituksella väärä SLA-lasku (99,9999 % kuukaudessa on ~2,59 s, ei ~4 tuntia). Lisäksi T5 on suora suomenkielinen pari T1:lle, joten näet kielen vaikutuksen täysin samalla aiheella.

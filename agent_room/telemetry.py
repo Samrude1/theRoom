@@ -102,6 +102,21 @@ CREATE TABLE IF NOT EXISTS peer_summaries (
     created_at TEXT NOT NULL,
     FOREIGN KEY (run_id) REFERENCES runs(run_id)
 );
+
+CREATE TABLE IF NOT EXISTS bench_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    test_id TEXT NOT NULL,
+    suite_id TEXT NOT NULL,
+    scorer_type TEXT NOT NULL,
+    model_id TEXT,
+    metrics_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bench_scores_run
+ON bench_scores(run_id, scorer_type);
 """
 
 _CSV_BASE_COLUMNS = [
@@ -392,6 +407,74 @@ class TelemetryStore:
         else:
             data["attributions"] = []
         return data
+
+    def save_bench_score(
+        self,
+        *,
+        run_id: str,
+        test_id: str,
+        suite_id: str,
+        scorer_type: str,
+        metrics: dict[str, Any],
+        model_id: str | None = None,
+    ) -> None:
+        """Persist a benchmark scorer result for a saved run."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO bench_scores (
+                    run_id, test_id, suite_id, scorer_type, model_id, metrics_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    test_id,
+                    suite_id,
+                    scorer_type,
+                    model_id,
+                    json.dumps(metrics, ensure_ascii=False),
+                    utc_now_iso(),
+                ),
+            )
+
+    def get_bench_scores_for_run(self, run_id: str) -> list[dict[str, Any]]:
+        """Return all bench_scores rows attached to one run_id."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM bench_scores WHERE run_id = ? ORDER BY id ASC",
+                (run_id,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["metrics"] = json.loads(item["metrics_json"])
+            except json.JSONDecodeError:
+                item["metrics"] = {}
+            out.append(item)
+        return out
+
+    def list_bench_scores(self, scorer_type: str | None = None) -> list[dict[str, Any]]:
+        """Return all saved bench_scores rows, optionally filtered by scorer_type."""
+        with self._connect() as conn:
+            if scorer_type:
+                rows = conn.execute(
+                    "SELECT * FROM bench_scores WHERE scorer_type = ? ORDER BY id DESC",
+                    (scorer_type,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM bench_scores ORDER BY id DESC"
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["metrics"] = json.loads(item["metrics_json"])
+            except json.JSONDecodeError:
+                item["metrics"] = {}
+            out.append(item)
+        return out
 
     def save_turn(
         self,

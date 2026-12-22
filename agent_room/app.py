@@ -259,6 +259,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         replay_run_selector = t3["replay_run_selector"]
         replay_slider = t3["replay_slider"]
         replay_feed = t3["replay_feed"]
+        refresh_leaderboard_btn = t3["refresh_leaderboard_btn"]
+        leaderboard_table = t3["leaderboard_table"]
 
         # Event handlers
         async def handle_start(
@@ -568,6 +570,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         handlers = build_store_handlers(store)
         handle_load_telemetry_run = handlers["handle_load_telemetry_run"]
         handle_generate_png_report = handlers["handle_generate_png_report"]
+        handle_refresh_leaderboard = handlers["handle_refresh_leaderboard"]
         handle_refresh_runs = handlers["handle_refresh_runs"]
         handle_export = handlers["handle_export"]
         handle_compare_change = handlers["handle_compare_change"]
@@ -1081,6 +1084,11 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 compare_col_2,
                 compare_col_3,
             ],
+        )
+        refresh_leaderboard_btn.click(
+            fn=handle_refresh_leaderboard,
+            inputs=[],
+            outputs=[leaderboard_table],
         )
 
     return demo
