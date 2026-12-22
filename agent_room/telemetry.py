@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE INDEX IF NOT EXISTS idx_turns_run_iter
 ON turns(run_id, iteration, turn_index);
 
+CREATE INDEX IF NOT EXISTS idx_turns_role_model
+ON turns(role, model_id);
+
+CREATE INDEX IF NOT EXISTS idx_runs_created_at
+ON runs(created_at DESC);
+
 CREATE TABLE IF NOT EXISTS blackboard_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,
