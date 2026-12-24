@@ -308,6 +308,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                     include_reasoning=include_reasoning,
                     eu_locale=eu_locale,
                 )
+            elif fmt == "discussion_md":
+                path = store.export_run_discussion_markdown(run_id, agent_filter="All Agents")
             elif fmt == "md":
                 path = store.export_run_markdown(run_id, include_transcript=include_text)
             else:

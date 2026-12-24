@@ -490,6 +490,7 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
                 label="2. Choose Format",
                 choices=[
                     ("Markdown Report (TL;DR + Summary)", "md"),
+                    ("Full Discussion Chat Log (MD)", "discussion_md"),
                     ("Spreadsheet (CSV)", "csv"),
                     ("Raw Log (JSONL)", "jsonl"),
                 ],
