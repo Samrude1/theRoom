@@ -348,13 +348,12 @@ def _build_peer_markdown_report(
         for t in turns:
             stage_label = _display_stage(t)[1]
             parts += [
-                "<details>",
-                f"<summary>{stage_label} · {_cell(t.get('agent_name'))} "
-                f"({_cell(t.get('phase') or t.get('role'))}, {_cell(t.get('model_id'))})</summary>",
+                f"### {stage_label} · {_cell(t.get('agent_name'))} "
+                f"({_cell(t.get('phase') or t.get('role'))}, `{_cell(t.get('model_id'))}`)",
                 "",
                 _demote_headings(str(t.get("raw_output", "")).strip(), levels=1),
                 "",
-                "</details>",
+                "---",
                 "",
             ]
 
@@ -557,13 +556,12 @@ def build_markdown_report(
         parts += ["## Appendix: Full Discussion Transcript", ""]
         for t in turns:
             parts += [
-                "<details>",
-                f"<summary>Iter {t.get('iteration')} · {_cell(t.get('agent_name'))} "
-                f"({_cell(t.get('role'))}, {_cell(t.get('model_id'))})</summary>",
+                f"### Iter {t.get('iteration')} · {_cell(t.get('agent_name'))} "
+                f"({_cell(t.get('role'))}, `{_cell(t.get('model_id'))}`)",
                 "",
                 _demote_headings(str(t.get("raw_output", "")).strip(), levels=1),
                 "",
-                "</details>",
+                "---",
                 "",
             ]
 

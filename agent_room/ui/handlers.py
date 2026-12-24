@@ -259,11 +259,14 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         parsed_turns = [TurnRecord.model_validate(t) for t in details["turns"]]
         return render_saved_discussion_markdown(parsed_turns, agent_filter=agent_filter or "All Agents")
 
-    def handle_download_discussion_md(run_id: str | None) -> Any:
+    def handle_download_discussion_md(run_id: str | None, agent_filter: str | None = None) -> Any:
         if not run_id:
             return gr.update(visible=False)
         try:
-            md_path = store.export_run_markdown(run_id, include_transcript=True)
+            md_path = store.export_run_discussion_markdown(
+                run_id,
+                agent_filter=agent_filter or "All Agents",
+            )
             return gr.update(value=md_path, visible=True)
         except Exception as exc:
             _LOGGER.warning("Markdown discussion export failed for run %s: %s", run_id, exc)

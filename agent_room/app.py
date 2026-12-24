@@ -974,7 +974,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         )
         download_discussion_md_btn.click(
             fn=handle_download_discussion_md,
-            inputs=[telemetry_run_selector],
+            inputs=[telemetry_run_selector, telemetry_agent_filter],
             outputs=[discussion_md_file],
         )
         generate_png_btn.click(

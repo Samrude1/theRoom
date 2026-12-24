@@ -851,6 +851,31 @@ class TelemetryStore:
         )
         return str(out_path)
 
+    def export_run_discussion_markdown(
+        self,
+        run_id: str,
+        agent_filter: str = "All Agents",
+    ) -> str:
+        """Export a clean, uncollapsed Markdown chat log (all agents or one agent)."""
+        from ui.renderers import render_saved_discussion_markdown
+
+        details = self.get_run_details(run_id)
+        if details is None:
+            raise ValueError(f"Run not found: {run_id}")
+        parsed_turns = [TurnRecord.model_validate(t) for t in details["turns"]]
+        cleaned = (agent_filter or "All Agents").strip()
+        if cleaned and cleaned != "All Agents":
+            slug = re.sub(r"[^A-Za-z0-9_-]+", "_", cleaned).strip("_").lower() or "agent"
+            suffix = f"chat_{slug}.md"
+        else:
+            suffix = "discussion.md"
+        out_path = self._safe_export_path(run_id, suffix)
+        run_name = str(details["run"].get("name") or run_id)
+        header = f"# {run_name} (`{run_id}`)\n\n"
+        body = render_saved_discussion_markdown(parsed_turns, agent_filter=cleaned or "All Agents")
+        out_path.write_text(header + body + "\n", encoding="utf-8")
+        return str(out_path)
+
 
 # Module-level convenience wrappers matching the specification API.
 def init_db(db_path: Path | str = DB_PATH) -> None:
