@@ -197,6 +197,10 @@ def _build_peer_markdown_report(
             )
     if parse_failures > 0:
         tldr.append(f"- **Parse warnings:** {parse_failures} attribution parse failure(s).")
+    from ui.renderers import detect_run_warnings
+
+    for warn in detect_run_warnings(turns, total_cost):
+        tldr.append(f"- **Warning:** ⚠️ {warn}")
 
     parts: list[str] = [
         f"# {name}",
@@ -438,6 +442,10 @@ def build_markdown_report(
             f"- **Parse warnings:** {parse_failures} structured output parse failure(s) "
             "(previous Blackboard retained on synthesis fallback)."
         )
+    from ui.renderers import detect_run_warnings
+
+    for warn in detect_run_warnings(turns, total_cost):
+        tldr.append(f"- **Warning:** ⚠️ {warn}")
 
     parts: list[str] = [
         f"# {name}",

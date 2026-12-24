@@ -213,3 +213,14 @@ Chronological record of architectural decisions, completed sprints, and developm
   - Separated `Chr R{k}` / `Rollup` bars in `report.py`, `ui/charts.py`, and `report_charts.py`; stacked Panel 4 by agent above 40 calls; raised `peer_rounds` UI slider to `100`.
   - Added `test_peer_rolling_chronicle_and_final_rollup()` in `test_peer_room.py` (**36 passed in 15.77s**, 0 warnings).
   - Synced `README.md`.
+
+
+---
+
+### 2026-12-24 — Saved Discussion Log & Next Features (Phases 1–3)
+- **Discussion Log Exports (`22d5834`, `129213f`, `009062c`)**: Added Tab 2 per-agent Markdown viewer + download, removed `<details>` wrappers from `report.py` appendices, and added `Full Discussion Chat Log (MD)` to Tab 3 export radio.
+- **Next Features (Phases 1–3)**:
+  - **Phase 1**: Peer side-by-side summary cards (`render_compare_peer_summary_html`), Tab 1 **Endurance / Chronicle Settings (>20 rounds)** accordion, and `detect_run_warnings()` strip/TL;DR bullets.
+  - **Phase 2**: Extracted `compute_turn_repetition_series()` + Tab 2 **Looping & Repetition Analysis** chart, `All / Team / Peer` run-mode filter across all selectors, and transactional `TelemetryStore.delete_run()` with confirmation checkbox.
+  - **Phase 3**: Tab 3 **Benchmark Suite Launcher (`agent_room_bench_v1`)** (Dry Run / Run Batch) and **Offline Blind Judge** with automatic leaderboard refresh.
+  - **Verification**: Added unit tests in `test_benchmarks.py`; `compileall` clean; `pytest`: **38 passed in 15.13s** (0 warnings). Synced `README.md`.

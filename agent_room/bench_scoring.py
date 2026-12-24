@@ -133,6 +133,39 @@ def score_t3_strict_json(raw_output: str, validators: dict[str, Any]) -> dict[st
     }
 
 
+def compute_turn_repetition_series(
+    turns: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Compute per-turn max TF-IDF cosine similarity against all earlier Peer turns."""
+    peer_turns = [
+        t for t in turns if t.get("role") == "peer" and t.get("phase") != "attribution_check"
+    ]
+    if not peer_turns:
+        return []
+    docs = [str(t.get("raw_output") or "") for t in peer_turns]
+    n_docs = len(docs)
+    df: Counter[str] = Counter()
+    for d in docs:
+        for tok in set(_TOKEN_RE.findall(d.lower())):
+            df[tok] += 1
+    idf = {t: math.log((1 + n_docs) / (1 + c)) + 1.0 for t, c in df.items()}
+
+    series: list[dict[str, Any]] = []
+    for i, t in enumerate(peer_turns):
+        max_sim = max((_tfidf_cosine(docs[i], docs[j], idf) for j in range(i)), default=0.0)
+        series.append(
+            {
+                "index": i + 1,
+                "iteration": int(t.get("iteration") or 0),
+                "turn_index": int(t.get("turn_index") or 0),
+                "agent_name": str(t.get("agent_name") or "Peer"),
+                "label": f"R{int(t.get('iteration') or 0)}t{int(t.get('turn_index') or 0)}",
+                "max_similarity": round(max_sim, 4),
+            }
+        )
+    return series
+
+
 def score_t4_endurance(
     turns: Sequence[dict[str, Any]],
     pinned_facts: Sequence[str],
@@ -171,18 +204,8 @@ def score_t4_endurance(
         else 0.0
     )
 
-    docs = [str(t.get("raw_output") or "") for t in peer_turns]
-    n_docs = len(docs)
-    df: Counter[str] = Counter()
-    for d in docs:
-        for tok in set(_TOKEN_RE.findall(d.lower())):
-            df[tok] += 1
-    idf = {t: math.log((1 + n_docs) / (1 + c)) + 1.0 for t, c in df.items()}
-
-    max_sims: list[float] = []
-    for i in range(1, n_docs):
-        best = max(_tfidf_cosine(docs[i], docs[j], idf) for j in range(i))
-        max_sims.append(best)
+    rep_series = compute_turn_repetition_series(peer_turns)
+    max_sims = [item["max_similarity"] for item in rep_series[1:]]
 
     return {
         "pinned_fact_survival_pct": round(survival_pct, 1),

@@ -191,6 +191,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         peer_rounds = t1["peer_rounds"]
         peer_seed = t1["peer_seed"]
         peer_attribution_check = t1["peer_attribution_check"]
+        peer_chronicle_every_n = t1["peer_chronicle_every_n"]
+        peer_chronicle_max_tokens = t1["peer_chronicle_max_tokens"]
+        peer_chronicle_model = t1["peer_chronicle_model"]
+        peer_enable_rollup = t1["peer_enable_rollup"]
         peer_summary_view = t1["peer_summary_view"]
         team_mode = t1["team_mode"]
         max_workers = t1["max_workers"]
@@ -225,6 +229,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         telemetry_active_banner = t2["telemetry_active_banner"]
         telemetry_png_file = t2["telemetry_png_file"]
         kpi_html = t2["kpi_html"]
+        telemetry_warnings_html = t2["telemetry_warnings_html"]
         tokens_plot = t2["tokens_plot"]
         pulse_plot = t2["pulse_plot"]
         agent_cost_plot = t2["agent_cost_plot"]
@@ -232,6 +237,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         agent_summary_table = t2["agent_summary_table"]
         iteration_summary_table = t2["iteration_summary_table"]
         issue_tracker_table = t2["issue_tracker_table"]
+        repetition_plot = t2["repetition_plot"]
         telemetry_agent_filter = t2["telemetry_agent_filter"]
         download_discussion_md_btn = t2["download_discussion_md_btn"]
         discussion_md_file = t2["discussion_md_file"]
@@ -265,6 +271,21 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         replay_feed = t3["replay_feed"]
         refresh_leaderboard_btn = t3["refresh_leaderboard_btn"]
         leaderboard_table = t3["leaderboard_table"]
+        run_mode_filter = t3["run_mode_filter"]
+        confirm_delete_chk = t3["confirm_delete_chk"]
+        delete_run_btn = t3["delete_run_btn"]
+        delete_status = t3["delete_status"]
+        bench_preset = t3["bench_preset"]
+        bench_repeats = t3["bench_repeats"]
+        bench_budget = t3["bench_budget"]
+        bench_tests = t3["bench_tests"]
+        bench_dry_run_btn = t3["bench_dry_run_btn"]
+        bench_run_btn = t3["bench_run_btn"]
+        bench_output = t3["bench_output"]
+        judge_run_selector = t3["judge_run_selector"]
+        judge_model_input = t3["judge_model_input"]
+        run_judge_btn = t3["run_judge_btn"]
+        judge_output = t3["judge_output"]
 
         # Event handlers
         async def handle_start(
@@ -578,6 +599,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         handle_generate_png_report = handlers["handle_generate_png_report"]
         handle_refresh_leaderboard = handlers["handle_refresh_leaderboard"]
         handle_refresh_runs = handlers["handle_refresh_runs"]
+        handle_delete_run = handlers["handle_delete_run"]
+        handle_bench_dry_run = handlers["handle_bench_dry_run"]
+        handle_bench_run_batch = handlers["handle_bench_run_batch"]
+        handle_run_blind_judge = handlers["handle_run_blind_judge"]
         handle_export = handlers["handle_export"]
         handle_compare_change = handlers["handle_compare_change"]
         handle_replay_select = handlers["handle_replay_select"]
@@ -629,6 +654,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             p_rounds: int,
             p_seed_raw: str,
             p_attr_check: bool,
+            p_chr_every_n: int = 0,
+            p_chr_max_tokens: int = 600,
+            p_chr_model: str | None = None,
+            p_chr_rollup: bool = True,
         ) -> AsyncGenerator[tuple[Any, ...], None]:
             if selected_room_mode != "peer":
                 async for out in handle_start(
@@ -723,6 +752,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     )
                 )
 
+            chr_n = int(p_chr_every_n or 0)
             cfg = PeerRunConfig(
                 name=(name or "Untitled Peer Discussion").strip(),
                 topic=topic_text,
@@ -732,6 +762,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 random_seed=parsed_seed,
                 summarizer_model_id=sum_mid,
                 enable_attribution_check=bool(p_attr_check),
+                chronicle_every_n_rounds=chr_n if chr_n >= 2 else None,
+                chronicle_model_id=(p_chr_model or "").strip() or None,
+                chronicle_max_tokens=int(p_chr_max_tokens or 600),
+                enable_final_chronicle_rollup=bool(p_chr_rollup) if chr_n >= 2 else False,
                 max_budget_usd=float(budget or 0.0),
             )
             control = RunControl()
@@ -819,6 +853,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             peer_2_model,
             peer_3_model,
             peer_summarizer_model,
+            peer_chronicle_model,
         ]
         _filter_outputs = [*_all_model_dropdowns, catalog_state, catalog_status]
         sync_models_btn.click(
@@ -898,6 +933,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 peer_rounds,
                 peer_seed,
                 peer_attribution_check,
+                peer_chronicle_every_n,
+                peer_chronicle_max_tokens,
+                peer_chronicle_model,
+                peer_enable_rollup,
             ],
             outputs=[
                 sticky_header,
@@ -947,6 +986,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         _telemetry_outputs = [
             telemetry_active_banner,
             kpi_html,
+            telemetry_warnings_html,
             tokens_plot,
             pulse_plot,
             agent_cost_plot,
@@ -954,6 +994,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             agent_summary_table,
             iteration_summary_table,
             issue_tracker_table,
+            repetition_plot,
             telemetry_agent_filter,
             telemetry_md_log,
         ]
@@ -982,15 +1023,42 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             inputs=[telemetry_run_selector],
             outputs=[telemetry_png_file],
         )
+        _all_run_selectors = [
+            compare_selector,
+            export_run_selector,
+            replay_run_selector,
+            telemetry_run_selector,
+            judge_run_selector,
+        ]
         refresh_runs_btn.click(
             fn=handle_refresh_runs,
-            inputs=[],
-            outputs=[
-                compare_selector,
-                export_run_selector,
-                replay_run_selector,
-                telemetry_run_selector,
-            ],
+            inputs=[run_mode_filter],
+            outputs=_all_run_selectors,
+        )
+        run_mode_filter.change(
+            fn=handle_refresh_runs,
+            inputs=[run_mode_filter],
+            outputs=_all_run_selectors,
+        )
+        delete_run_btn.click(
+            fn=handle_delete_run,
+            inputs=[export_run_selector, confirm_delete_chk, run_mode_filter],
+            outputs=[*_all_run_selectors, confirm_delete_chk, delete_status],
+        )
+        bench_dry_run_btn.click(
+            fn=handle_bench_dry_run,
+            inputs=[bench_preset, bench_tests, bench_repeats, bench_budget],
+            outputs=[bench_output],
+        )
+        bench_run_btn.click(
+            fn=handle_bench_run_batch,
+            inputs=[bench_preset, bench_tests, bench_repeats, bench_budget],
+            outputs=[bench_output, leaderboard_table, *_all_run_selectors],
+        )
+        run_judge_btn.click(
+            fn=handle_run_blind_judge,
+            inputs=[judge_run_selector, judge_model_input],
+            outputs=[judge_output, leaderboard_table],
         )
         select_latest_btn.click(
             fn=handle_select_latest_two,

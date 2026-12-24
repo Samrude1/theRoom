@@ -564,10 +564,63 @@ from .compare_charts import (
 )
 
 
-def format_run_choices(store: TelemetryStore) -> list[tuple[str, str]]:
-    """Return dropdown (label, run_id) pairs ordered newest first."""
+def build_repetition_chart(turns: list[TurnRecord]) -> go.Figure:
+    """Line chart tracking per-turn max TF-IDF cosine similarity (looping detection)."""
+    from bench_scoring import compute_turn_repetition_series
+
+    series = compute_turn_repetition_series([t.model_dump() for t in turns])
+    if len(series) < 2:
+        return empty_figure(
+            "Repetition / Looping Index (TF-IDF Cosine)",
+            "Load a Peer run with 2+ turns to measure repetition",
+        )
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=[s["label"] for s in series],
+            y=[s["max_similarity"] for s in series],
+            mode="lines+markers",
+            name="Max Similarity vs Prior",
+            line={"color": "#f59e0b", "width": 2.2},
+            marker={"size": 7},
+            customdata=[[s["agent_name"]] for s in series],
+            hovertemplate="<b>%{x}</b> (%{customdata[0]})<br>Max TF-IDF similarity: %{y:.3f}<extra></extra>",
+        )
+    )
+    fig.add_hline(
+        y=0.60,
+        line_dash="dash",
+        line_color="#fb7185",
+        line_width=1.2,
+        annotation_text="High repetition threshold (0.60)",
+        annotation_position="top right",
+        annotation_font={"color": "#fb7185", "size": 10},
+    )
+    fig.update_layout(
+        title="Repetition / Looping Index (TF-IDF Cosine vs. Prior Turns)",
+        xaxis_title="Turn",
+        yaxis_title="Max Cosine Similarity",
+        xaxis={"type": "category", "gridcolor": "#1f2937"},
+        yaxis={"range": [0.0, 1.02], "gridcolor": "#1f2937"},
+        **PLOTLY_LAYOUT_BASE,
+    )
+    return fig
+
+
+def format_run_choices(
+    store: TelemetryStore,
+    room_mode_filter: str = "all",
+) -> list[tuple[str, str]]:
+    """Return dropdown (label, run_id) pairs ordered newest first, optionally filtered by mode."""
+    mode_filter = (room_mode_filter or "all").strip().lower()
     choices: list[tuple[str, str]] = []
     for row in store.list_runs():
+        r_mode = str(row.get("room_mode") or row.get("team_mode") or "team").lower()
+        is_peer = r_mode == "peer" or str(row.get("team_mode") or "").lower() == "peer"
+        if mode_filter == "peer" and not is_peer:
+            continue
+        if mode_filter == "team" and is_peer:
+            continue
         created = str(row.get("created_at", ""))[:16].replace("T", " ")
         label = (
             f"{row.get('name', 'Untitled')} | {row.get('team_mode', '?')} | "

@@ -28,15 +28,18 @@ from ui.charts import (
     build_issue_tracker_table,
     build_iteration_summary_table,
     build_pulse_or_peer_chart,
+    build_repetition_chart,
     build_tokens_chart,
     format_run_choices,
 )
 from ui.renderers import (
+    detect_run_warnings,
     render_blackboard_diff,
     render_blackboard_markdown,
     render_kpi_cards,
     render_saved_discussion_markdown,
     render_turn_feed,
+    render_warnings_banner,
 )
 
 _FILTER_LABELS = {
@@ -153,6 +156,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             return (
                 '<div class="ar-chip" style="margin-bottom:8px;">Showing: <strong>Live Run</strong> (none selected)</div>',
                 render_kpi_cards(None),
+                "",
                 build_tokens_chart([]),
                 build_pulse_or_peer_chart([]),
                 build_agent_cost_chart([]),
@@ -160,6 +164,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 build_agent_summary_table([]),
                 build_iteration_summary_table([]),
                 build_issue_tracker_table([]),
+                build_repetition_chart([]),
                 empty_filter,
                 empty_md,
             )
@@ -169,6 +174,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             return (
                 f'<div class="ar-chip" style="margin-bottom:8px;">Run <code>{safe_id}</code> not found.</div>',
                 render_kpi_cards(None),
+                "",
                 build_tokens_chart([]),
                 build_pulse_or_peer_chart([]),
                 build_agent_cost_chart([]),
@@ -176,6 +182,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 build_agent_summary_table([]),
                 build_iteration_summary_table([]),
                 build_issue_tracker_table([]),
+                build_repetition_chart([]),
                 empty_filter,
                 empty_md,
             )
@@ -236,9 +243,13 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             f'</div>'
         )
         agent_names = sorted({t.agent_name for t in parsed_turns if t.agent_name})
+        warnings_html = render_warnings_banner(
+            detect_run_warnings(parsed_turns, summary.total_cost_usd)
+        )
         return (
             banner,
             render_kpi_cards(summary),
+            warnings_html,
             build_tokens_chart(parsed_turns),
             build_pulse_or_peer_chart(parsed_turns),
             build_agent_cost_chart(parsed_turns),
@@ -246,6 +257,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             build_agent_summary_table(parsed_turns),
             build_iteration_summary_table(parsed_turns),
             build_issue_tracker_table(boards),
+            build_repetition_chart(parsed_turns),
             gr.update(choices=["All Agents", *agent_names], value="All Agents"),
             render_saved_discussion_markdown(parsed_turns, agent_filter="All Agents"),
         )
@@ -282,14 +294,132 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             _LOGGER.warning("PNG report generation failed for run %s: %s", run_id, exc)
             return gr.update(visible=False)
 
-    def handle_refresh_runs() -> tuple[Any, Any, Any, Any]:
-        choices = format_run_choices(store)
+    def handle_refresh_runs(mode_filter: str = "all") -> tuple[Any, Any, Any, Any, Any]:
+        choices = format_run_choices(store, room_mode_filter=mode_filter or "all")
         return (
             gr.update(choices=choices),
             gr.update(choices=choices),
             gr.update(choices=choices),
             gr.update(choices=choices),
+            gr.update(choices=choices),
         )
+
+    def handle_delete_run(
+        run_id: str | None,
+        confirmed: bool,
+        mode_filter: str = "all",
+    ) -> tuple[Any, ...]:
+        if not run_id:
+            return (*([gr.update()] * 5), False, "_Select a run under Export Run Data first._")
+        if not confirmed:
+            return (*([gr.update()] * 5), False, "_Check **Confirm delete selected run** first._")
+        deleted = store.delete_run(run_id)
+        choices = format_run_choices(store, room_mode_filter=mode_filter or "all")
+        msg = (
+            f"Deleted run `{run_id}` and all its child telemetry records."
+            if deleted
+            else f"_Run `{run_id}` was not found._"
+        )
+        return (
+            gr.update(choices=choices, value=[]),
+            gr.update(choices=choices, value=None),
+            gr.update(choices=choices, value=None),
+            gr.update(choices=choices, value=None),
+            gr.update(choices=choices, value=None),
+            False,
+            msg,
+        )
+
+    def handle_bench_dry_run(
+        preset: str,
+        tests: list[str] | None,
+        repeats: int,
+        budget: float,
+    ) -> str:
+        from bench_runner import build_plan, load_suite
+
+        selected = ",".join(tests or []) or "all"
+        try:
+            suite = load_suite()
+            plan = build_plan(
+                suite,
+                preset=preset or "homogenous_ab",
+                tests=selected,
+                repeats=int(repeats or 1),
+                max_budget_usd=float(budget or 0.25),
+            )
+        except Exception as exc:
+            return f"_Plan error: {exc}_"
+        total_calls = sum(item["est_max_calls"] for item in plan)
+        cap = sum(item["max_budget_usd"] for item in plan)
+        lines = [
+            f"**DRY RUN:** {len(plan)} run(s), max ~{total_calls} calls, budget ceiling **${cap:.2f}**",
+            "",
+            *[
+                f"- `{it['test_id']}` | `{it['matrix_label']}` | seed `{it['random_seed']}` | "
+                f"`{it['room_mode']}` | calls≤`{it['est_max_calls']}` | hash `{it['prompt_hash'][:10]}`"
+                for it in plan
+            ],
+        ]
+        return "\n".join(lines)
+
+    async def handle_bench_run_batch(
+        preset: str,
+        tests: list[str] | None,
+        repeats: int,
+        budget: float,
+    ) -> tuple[str, Any, Any, Any, Any, Any, Any]:
+        from bench_runner import build_plan, load_suite, run_suite_async
+
+        selected = ",".join(tests or []) or "all"
+        try:
+            suite = load_suite()
+            plan = build_plan(
+                suite,
+                preset=preset or "homogenous_ab",
+                tests=selected,
+                repeats=int(repeats or 1),
+                max_budget_usd=float(budget or 0.25),
+            )
+            results = await run_suite_async(plan, store)
+        except Exception as exc:
+            return (f"_Batch error: {type(exc).__name__}: {exc}_", *([gr.update()] * 6))
+        lines = ["**Batch Completed:**", ""]
+        for r in results:
+            lines.append(
+                f"- `[{r['status']}]` **{r['test_id']}** | `{r['matrix_label']}` | "
+                f"`{r['run_id']}` | `${r['cost_usd']:.4f}` | trunc={r['truncations']} | {r['score']}"
+            )
+        choices = format_run_choices(store)
+        lb = build_benchmark_leaderboard_table(store)
+        return (
+            "\n".join(lines),
+            lb,
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+            gr.update(choices=choices),
+        )
+
+    async def handle_run_blind_judge(
+        run_id: str | None,
+        judge_model: str | None,
+    ) -> tuple[str, Any]:
+        import json as _json
+        from bench_rescore import rescore_blind_judge
+        from bench_runner import load_suite
+
+        if not run_id:
+            return "_Select a saved run to judge first._", gr.update()
+        try:
+            suite = load_suite()
+            model_override = (judge_model or "").strip() or None
+            out = await rescore_blind_judge(store, run_id, suite, judge_model_id=model_override)
+        except Exception as exc:
+            return f"_Blind judge error: {type(exc).__name__}: {exc}_", gr.update()
+        lb = build_benchmark_leaderboard_table(store)
+        return f"```json\n{_json.dumps(out, indent=2)}\n```", lb
 
     def handle_export(
         run_id: str | None,
@@ -462,6 +592,10 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
         "handle_generate_png_report": handle_generate_png_report,
         "handle_refresh_leaderboard": handle_refresh_leaderboard,
         "handle_refresh_runs": handle_refresh_runs,
+        "handle_delete_run": handle_delete_run,
+        "handle_bench_dry_run": handle_bench_dry_run,
+        "handle_bench_run_batch": handle_bench_run_batch,
+        "handle_run_blind_judge": handle_run_blind_judge,
         "handle_export": handle_export,
         "handle_compare_change": handle_compare_change,
         "handle_replay_select": handle_replay_select,

@@ -5,32 +5,30 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-22T11:39+02:00`
-- **Branch / Latest Commit**: `main` (ready to commit & push 100-round Peer Rolling Chronicle endurance mode)
-- **Code Stability**: 🟢 Stable — **36/36** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
+- **Timestamp**: `2026-12-24T17:28+02:00`
+- **Branch / Latest Commit**: `main` (ready to commit & push Next Features Phases 1–3)
+- **Code Stability**: 🟢 Stable — **38/38** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **`report_charts.py` Layout Fixes (`10b92ca`)**: Disabled Matplotlib math parsing (`parse_math=False`), used `wall_clock_s` column, widened spacing (`wspace=0.45`, `left=0.12`), wrapped Panel 5 labels with `1.24×` xlim padding, `MaxNLocator(nbins=5)`, excluded `attribution_check` from Panel 5 cost bars, integer ticks on Panels 2 & 7, offset dark-bbox drop labels on Panel 3, Team `I{iter}t{turn}` prefix, and clamped left-edge outlier labels on Panel 6.
-- **100-Round Peer Endurance Mode (`chronicle` Memory)**:
-  - Raised `PeerRunConfig.num_rounds` up to `200` (UI slider max `100`) and added `chronicle` / `chronicle_rollup` to `PeerPhase`, plus `chronicle_every_n_rounds`, `chronicle_model_id`, `chronicle_max_tokens=600`, and `enable_final_chronicle_rollup` in `schemas.py`.
-  - Added `build_chronicle_update_messages()` (compact 4-section factual updater, max 500 words, visible outputs only), `build_chronicle_rollup_messages()`, and `[CHRONICLE THROUGH R{k}]` injection between pinned R1 and sliding window in `peer_prompts.py`.
-  - Added additive `chronicles` SQLite table + `save_chronicle()` / `get_chronicles()` in `telemetry.py` and attached `"chronicles"` to `get_run_details()`.
-  - Updated `peer_engine.py`: per-round SQLite stat checkpointing, auto-disabling single-shot summary & attribution check when `num_rounds > 20`, rolling chronicle updates every N rounds, and optional final `chronicle_rollup` saved as `peer_summary`.
-  - Separated `Chr R{k}` and `Rollup` bars in `report.py`, `ui/charts.py`, and `report_charts.py`; switched Panel 4 to per-round duration bars **stacked by agent** above 40 calls.
-  - Added `test_peer_rolling_chronicle_and_final_rollup()` in `test_peer_room.py` (**36/36** passing).
-  - Updated `README.md` with Rolling Chronicle mode and 36-test suite.
+- **Saved Discussion Rounds & Clean Exports (`22d5834`, `129213f`, `009062c`)**:
+  - Added Tab 2 **Saved Discussion Rounds (Markdown Log)** with **View Agent Chat** filter and **Download Full Discussion (.md)** button; removed `<details>` wrappers from report transcript appendices; added **Full Discussion Chat Log (MD)** option to Tab 3 export radio.
+- **Next Features — Phases 1–3**:
+  - **Phase 1**: Peer side-by-side compare summary cards with Attribution Audit badge (`ui/compare_charts.py`, `ui/renderers.py`); Tab 1 **Endurance / Chronicle Settings (>20 rounds)** accordion wired into `PeerRunConfig`; `detect_run_warnings()` (`>60%` reasoning share, `>50%` cost dominance, `finish_reason='length'` truncations) shown in Tab 2 and `.md` report TL;DRs.
+  - **Phase 2**: `compute_turn_repetition_series()` + Tab 2 **Looping & Repetition Analysis (TF-IDF Cosine)** accordion (`0.60` threshold); `All / Team / Peer` run-mode filter across all selectors; transactional `TelemetryStore.delete_run()` gated by **Confirm delete selected run** checkbox.
+  - **Phase 3**: Tab 3 **Benchmark Suite Launcher (`agent_room_bench_v1`)** (Dry Run / Run Batch) and **Offline Blind Judge** with automatic leaderboard refresh.
+  - **Verification**: Added `test_peer_compare_card_warnings_repetition_filter_and_delete()` in `test_benchmarks.py` (**38 passed in 15.13s**, 0 warnings). Synced `README.md`.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Run a live multi-round Peer endurance test (or `bench_runner.py --preset homogenous_ab --tests T3,T1,T5 --repeats 1`) and inspect the new `report_charts.py` PNG layout + **Model Card Benchmark Leaderboard** in Tab 3.
-- **Target Files**: `agent_room/peer_engine.py`, `agent_room/report_charts.py`, `agent_room/bench_runner.py`
+- **Next Task**: Restart `python agent_room/app.py` and test the new **Benchmark Suite Launcher** (Dry Run → Batch), **Peer side-by-side compare cards**, and **Tab 1 Endurance / Chronicle Settings** on a live run.
+- **Target Files**: `agent_room/ui/tabs.py`, `agent_room/ui/handlers.py`, `agent_room/ui/compare_charts.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `agent_room/peer_engine.py`
-3. `agent_room/peer_prompts.py`
+2. `.agents/blueprint/CODE_REVIEW.md`
+3. `agent_room/ui/tabs.py`

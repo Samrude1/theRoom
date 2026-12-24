@@ -327,3 +327,110 @@ async def test_bench_rescore_modes_mocked(
     assert len(sum_out) == 2
     assert all(r["flagged_count"] == 0 for r in sum_out)
     assert len(store.get_bench_scores_for_run("rs1")) == 4
+
+
+def test_peer_compare_card_warnings_repetition_filter_and_delete(tmp_path: Path) -> None:
+    from bench_scoring import compute_turn_repetition_series
+    from schemas import RunConfig
+    from ui.charts import build_repetition_chart, format_run_choices
+    from ui.compare_charts import build_comparison_outputs
+    from ui.handlers import build_store_handlers
+    from ui.renderers import detect_run_warnings, render_warnings_banner
+
+    store = TelemetryStore(db_path=tmp_path / "nf.db", exports_dir=tmp_path / "exports")
+    p_cfg = PeerRunConfig(
+        run_id="peer_cmp",
+        name="Peer Cmp",
+        topic="Moon?",
+        peers=[
+            PeerAgentConfig(name="A", model_id="m/a"),
+            PeerAgentConfig(name="B", model_id="m/b"),
+        ],
+        num_rounds=2,
+        summarizer_model_id="m/s",
+    )
+    t_cfg = RunConfig(
+        run_id="team_cmp",
+        name="Team Cmp",
+        problem_statement="Design cache",
+        team_mode="fixed",
+        max_iterations=2,
+        max_budget_usd=1.0,
+    )
+    store.save_peer_run(p_cfg, status="completed")
+    store.save_run(t_cfg, status="completed")
+    store.save_peer_summary(
+        p_cfg.run_id,
+        summary_md="## 1. Core\nPeer summary body.",
+        summarizer_model_id="m/s",
+        attribution_results=[{"agent_name": "A", "accurate": False, "note": "Drift"}],
+    )
+    peer_turns = [
+        TurnRecord(
+            run_id=p_cfg.run_id,
+            iteration=1,
+            turn_index=0,
+            agent_name="A",
+            role="peer",
+            model_id="m/a",
+            raw_output="Moon base water ISRU oxygen recycling power.",
+            completion_tokens=500,
+            reasoning_tokens=350,
+            cost_usd=0.08,
+            latency_ms=1000.0,
+            finish_reason="length",
+            phase="blind_opening",
+        ),
+        TurnRecord(
+            run_id=p_cfg.run_id,
+            iteration=2,
+            turn_index=0,
+            agent_name="B",
+            role="peer",
+            model_id="m/b",
+            raw_output="Moon base water ISRU oxygen recycling power.",
+            completion_tokens=200,
+            reasoning_tokens=10,
+            cost_usd=0.01,
+            latency_ms=500.0,
+            finish_reason="stop",
+            phase="round_robin",
+        ),
+    ]
+    for t in peer_turns:
+        store.save_turn(t)
+
+    # Peer side-by-side compare card shows Neutral Summary + Attribution badge (not Blackboard).
+    _df, _fig, c1, _c2, _c3 = build_comparison_outputs(["peer_cmp"], store)
+    assert "Peer summary body." in c1
+    assert "1/1 flagged" in c1
+    assert "No Blackboard Snapshot Yet" not in c1
+
+    # Reasoning, cost dominance, and truncation warnings.
+    warnings = detect_run_warnings(peer_turns, 0.09)
+    assert any("High reasoning share" in w for w in warnings)
+    assert any("Cost dominance" in w for w in warnings)
+    assert any("Truncated outputs" in w for w in warnings)
+    assert "Warnings" in render_warnings_banner(warnings)
+
+    # Repetition series & chart.
+    rep = compute_turn_repetition_series([t.model_dump() for t in peer_turns])
+    assert len(rep) == 2
+    assert rep[1]["max_similarity"] == pytest.approx(1.0, abs=0.01)
+    assert len(build_repetition_chart(peer_turns).data) == 1
+
+    # Room-mode filtering on run choices.
+    assert [rid for _lbl, rid in format_run_choices(store, "peer")] == ["peer_cmp"]
+    assert [rid for _lbl, rid in format_run_choices(store, "team")] == ["team_cmp"]
+
+    # Benchmark dry-run UI handler.
+    handlers = build_store_handlers(store)
+    dry_md = handlers["handle_bench_dry_run"]("homogenous_ab", ["T3", "T1"], 1, 0.25)
+    assert "DRY RUN:" in dry_md
+    assert "T3_strict_json_mock_tools" in dry_md
+
+    # Safe delete removes run + child rows cleanly.
+    assert store.delete_run("peer_cmp") is True
+    assert store.get_run_details("peer_cmp") is None
+    assert store.get_peer_summary("peer_cmp") is None
+    assert store.delete_run("peer_cmp") is False

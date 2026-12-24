@@ -275,6 +275,23 @@ class TelemetryStore:
         with self._connect() as conn:
             conn.execute("DELETE FROM presets WHERE name = ?", (name,))
 
+    def delete_run(self, run_id: str) -> bool:
+        """Delete a saved run and all dependent child records inside one transaction."""
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if existing is None:
+                return False
+            conn.execute("DELETE FROM bench_scores WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM chronicles WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM peer_summaries WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM blackboard_snapshots WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM turns WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
+        return True
+
     def save_run(self, config: RunConfig, status: str = "running") -> None:
         """Insert or replace a run record in the database."""
         with self._connect() as conn:

@@ -24,6 +24,7 @@ from ui.charts import (
     build_challenger_pulse_chart,
     build_issue_tracker_table,
     build_iteration_summary_table,
+    build_repetition_chart,
     build_tokens_chart,
     empty_figure,
 )
@@ -226,6 +227,32 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                         label="Enable Attribution Check (peers verify neutral summary accuracy)",
                         value=False,
                     )
+                    with gr.Accordion("Endurance / Chronicle Settings (for >20 rounds)", open=False):
+                        with gr.Row():
+                            peer_chronicle_every_n = gr.Number(
+                                label="Chronicle Every N Rounds (0 = off)",
+                                value=0,
+                                minimum=0,
+                                maximum=50,
+                                precision=0,
+                            )
+                            peer_chronicle_max_tokens = gr.Number(
+                                label="Chronicle Max Tokens",
+                                value=600,
+                                minimum=100,
+                                maximum=4096,
+                                precision=0,
+                            )
+                        peer_chronicle_model = gr.Dropdown(
+                            label="Chronicle Updater Model (blank = reuse Summarizer)",
+                            choices=[],
+                            value=None,
+                            allow_custom_value=True,
+                        )
+                        peer_enable_rollup = gr.Checkbox(
+                            label="Enable Final Evolution Rollup (1 call over saved chronicles)",
+                            value=True,
+                        )
 
                 team_run_opts_group = gr.Group(visible=True)
                 with team_run_opts_group:
@@ -334,6 +361,10 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
         "peer_rounds": peer_rounds,
         "peer_seed": peer_seed,
         "peer_attribution_check": peer_attribution_check,
+        "peer_chronicle_every_n": peer_chronicle_every_n,
+        "peer_chronicle_max_tokens": peer_chronicle_max_tokens,
+        "peer_chronicle_model": peer_chronicle_model,
+        "peer_enable_rollup": peer_enable_rollup,
         "peer_summary_view": peer_summary_view,
         "team_mode": team_mode,
         "max_workers": max_workers,
@@ -380,6 +411,7 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
         )
         telemetry_png_file = gr.File(label="Download PNG Telemetry Report", visible=False)
         kpi_html = gr.HTML(value=render_kpi_cards(None))
+        telemetry_warnings_html = gr.HTML(value="")
         with gr.Row():
             tokens_plot = gr.Plot(value=build_tokens_chart([]), show_label=False)
             pulse_plot = gr.Plot(value=build_challenger_pulse_chart([]), show_label=False)
@@ -401,6 +433,8 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
             label="Challenger Issue Tracker",
             interactive=False,
         )
+        with gr.Accordion("Looping & Repetition Analysis (TF-IDF Cosine)", open=False):
+            repetition_plot = gr.Plot(value=build_repetition_chart([]), show_label=False)
         with gr.Accordion("Saved Discussion Rounds (Markdown Log)", open=True):
             with gr.Row():
                 telemetry_agent_filter = gr.Dropdown(
@@ -428,6 +462,7 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
         "telemetry_active_banner": telemetry_active_banner,
         "telemetry_png_file": telemetry_png_file,
         "kpi_html": kpi_html,
+        "telemetry_warnings_html": telemetry_warnings_html,
         "tokens_plot": tokens_plot,
         "pulse_plot": pulse_plot,
         "agent_cost_plot": agent_cost_plot,
@@ -435,6 +470,7 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
         "agent_summary_table": agent_summary_table,
         "iteration_summary_table": iteration_summary_table,
         "issue_tracker_table": issue_tracker_table,
+        "repetition_plot": repetition_plot,
         "telemetry_agent_filter": telemetry_agent_filter,
         "download_discussion_md_btn": download_discussion_md_btn,
         "discussion_md_file": discussion_md_file,
@@ -445,6 +481,11 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
 def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
     """Build Tab 3: Benchmark & Compare Runs (compare, export, notes, replay)."""
     with gr.Tab("Benchmark & Compare Runs"):
+        run_mode_filter = gr.Radio(
+            label="Filter Saved Runs by Room Mode",
+            choices=[("All", "all"), ("Team", "team"), ("Peer", "peer")],
+            value="all",
+        )
         with gr.Row():
             compare_selector = gr.Dropdown(
                 label="Select Saved Runs to Compare (2–3 recommended)",
@@ -514,6 +555,14 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
                 )
         export_file = gr.File(label="Click to Download", visible=False)
         export_status = gr.Markdown("")
+        with gr.Row():
+            confirm_delete_chk = gr.Checkbox(
+                label="Confirm delete selected run",
+                value=False,
+                scale=2,
+            )
+            delete_run_btn = gr.Button("Delete Selected Run", variant="stop", scale=1)
+            delete_status = gr.Markdown("", scale=3)
 
         gr.Markdown("### Run Notes & Tags")
         with gr.Row():
@@ -556,6 +605,54 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
                 interactive=False,
             )
 
+        with gr.Accordion("Benchmark Suite Launcher (agent_room_bench_v1)", open=False):
+            with gr.Row():
+                bench_preset = gr.Radio(
+                    label="Matrix Preset",
+                    choices=[
+                        ("Homogenous A/B", "homogenous_ab"),
+                        ("Mixed Seat Swap", "mixed_seat_swap"),
+                    ],
+                    value="homogenous_ab",
+                    scale=2,
+                )
+                bench_repeats = gr.Radio(
+                    label="Repeats",
+                    choices=[("1x (Smoke)", 1), ("3x (Stable)", 3)],
+                    value=1,
+                    scale=1,
+                )
+                bench_budget = gr.Number(
+                    label="Max Budget / Run (USD)",
+                    value=0.25,
+                    minimum=0.01,
+                    precision=2,
+                    scale=1,
+                )
+            bench_tests = gr.CheckboxGroup(
+                label="Tests to Run",
+                choices=["T1", "T2", "T3", "T4", "T5", "T6"],
+                value=["T3", "T1", "T5"],
+            )
+            with gr.Row():
+                bench_dry_run_btn = gr.Button("Preview Plan (Dry Run)")
+                bench_run_btn = gr.Button("Run Selected Batch", variant="primary")
+            bench_output = gr.Markdown("")
+            gr.Markdown("#### Offline Blind Judge")
+            with gr.Row():
+                judge_run_selector = gr.Dropdown(
+                    label="Saved Run to Judge",
+                    choices=initial_choices,
+                    scale=3,
+                )
+                judge_model_input = gr.Textbox(
+                    label="Judge Model ID (blank = suite default)",
+                    placeholder="google/gemini-2.5-flash-lite",
+                    scale=2,
+                )
+                run_judge_btn = gr.Button("Run Blind Judge", scale=1)
+            judge_output = gr.Markdown("")
+
     return {
         "compare_selector": compare_selector,
         "select_latest_btn": select_latest_btn,
@@ -585,4 +682,19 @@ def build_compare_tab(initial_choices: list[tuple[str, str]]) -> dict[str, Any]:
         "replay_feed": replay_feed,
         "refresh_leaderboard_btn": refresh_leaderboard_btn,
         "leaderboard_table": leaderboard_table,
+        "run_mode_filter": run_mode_filter,
+        "confirm_delete_chk": confirm_delete_chk,
+        "delete_run_btn": delete_run_btn,
+        "delete_status": delete_status,
+        "bench_preset": bench_preset,
+        "bench_repeats": bench_repeats,
+        "bench_budget": bench_budget,
+        "bench_tests": bench_tests,
+        "bench_dry_run_btn": bench_dry_run_btn,
+        "bench_run_btn": bench_run_btn,
+        "bench_output": bench_output,
+        "judge_run_selector": judge_run_selector,
+        "judge_model_input": judge_model_input,
+        "run_judge_btn": run_judge_btn,
+        "judge_output": judge_output,
     }

@@ -609,6 +609,106 @@ def render_compare_blackboard_html(
     )
 
 
+def render_compare_peer_summary_html(
+    title: str,
+    status: str,
+    total_cost_usd: float,
+    peer_summary: dict[str, Any] | None,
+) -> str:
+    """Render a compact, scrollable HTML card for Compare Runs side-by-side Peer summaries."""
+    summary_md = str((peer_summary or {}).get("summary_md") or "").strip()
+    attributions = (peer_summary or {}).get("attributions") or []
+    if not summary_md:
+        body_md = "_No Peer Summary or Chronicle Rollup saved for this run._"
+    else:
+        body_md = summary_md
+        if attributions:
+            flagged = sum(1 for a in attributions if not a.get("accurate", True))
+            badge_line = (
+                f"**Attribution Audit:** ⚠️ {flagged}/{len(attributions)} flagged"
+                if flagged
+                else f"**Attribution Audit:** ✅ {len(attributions)}/{len(attributions)} accurate"
+            )
+            body_md = f"{badge_line}\n\n---\n\n{body_md}"
+    body_html = render_markdown_safe(body_md)
+    safe_title = html.escape(title)
+    safe_status = html.escape(status)
+    return (
+        '<div class="ar-compare-card">'
+        '<div class="ar-compare-card-head">'
+        f'<div class="ar-compare-card-title">{safe_title}</div>'
+        '<div class="ar-compare-card-meta">'
+        '<span class="ar-chip">peer</span>'
+        f'<span class="ar-chip">{safe_status}</span>'
+        f'<span class="ar-chip">${total_cost_usd:.4f}</span>'
+        "</div>"
+        "</div>"
+        f'<div class="ar-turn-body ar-compare-card-body">{body_html}</div>'
+        "</div>"
+    )
+
+
+def detect_run_warnings(
+    turns: list[Any],
+    total_cost_usd: float = 0.0,
+) -> list[str]:
+    """Detect reasoning-heavy models (>60%), cost dominance (>50%), and length truncations."""
+    if not turns:
+        return []
+
+    def _get(obj: Any, key: str, default: Any = None) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    llm_roles = {"leader", "worker", "challenger", "peer", "summarizer"}
+    llm_turns = [t for t in turns if _get(t, "role") in llm_roles]
+    if not llm_turns:
+        return []
+
+    by_agent: dict[str, dict[str, Any]] = {}
+    trunc_count = 0
+    for t in llm_turns:
+        name = str(_get(t, "agent_name") or "Agent")
+        model = str(_get(t, "model_id") or "")
+        short_m = model.split("/", 1)[-1] if model else ""
+        acc = by_agent.setdefault(name, {"model": short_m, "cost": 0.0, "comp": 0, "reas": 0})
+        acc["cost"] += float(_get(t, "cost_usd") or 0.0)
+        acc["comp"] += int(_get(t, "completion_tokens") or 0)
+        acc["reas"] += int(_get(t, "reasoning_tokens") or 0)
+        if str(_get(t, "finish_reason") or "") == "length":
+            trunc_count += 1
+
+    eff_total = total_cost_usd if total_cost_usd > 0 else sum(a["cost"] for a in by_agent.values())
+    warnings: list[str] = []
+    for name, acc in sorted(by_agent.items()):
+        if acc["comp"] >= 200 and (acc["reas"] / acc["comp"]) > 0.60:
+            pct = acc["reas"] / acc["comp"] * 100.0
+            lbl = f"{name} ({acc['model']})" if acc["model"] else name
+            warnings.append(f"High reasoning share: {lbl} spent {pct:.1f}% of output tokens reasoning.")
+        if len(by_agent) >= 2 and eff_total > 0 and (acc["cost"] / eff_total) > 0.50:
+            share = acc["cost"] / eff_total * 100.0
+            lbl = f"{name} ({acc['model']})" if acc["model"] else name
+            warnings.append(f"Cost dominance: {lbl} used {share:.0f}% (${acc['cost']:.4f}) of run cost.")
+    if trunc_count > 0:
+        warnings.append(f"Truncated outputs: {trunc_count} call(s) hit finish_reason='length'.")
+    return warnings
+
+
+def render_warnings_banner(warnings: list[str]) -> str:
+    """Render a compact amber warning strip when run warnings exist, else empty string."""
+    if not warnings:
+        return ""
+    items = " · ".join(html.escape(w) for w in warnings)
+    return (
+        '<div class="ar-status-banner" style="border-color:#f59e0b;background:rgba(245,158,11,0.10);margin:6px 0;" '
+        'role="status">'
+        '<span class="ar-status-badge" style="background:#f59e0b;color:#0b1120;">Warnings</span>'
+        f'<span class="ar-status-msg">{items}</span>'
+        "</div>"
+    )
+
+
 def render_kpi_cards(summary: RunSummary | None) -> str:
     """Render live telemetry KPI cards as HTML."""
     if summary is None:

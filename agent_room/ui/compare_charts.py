@@ -12,7 +12,11 @@ from plotly.subplots import make_subplots
 from config import COMPARE_COLORS
 from telemetry import TelemetryStore
 
-from .renderers import render_compare_blackboard_html, render_winner_banner
+from .renderers import (
+    render_compare_blackboard_html,
+    render_compare_peer_summary_html,
+    render_winner_banner,
+)
 from .styles import PLOTLY_LAYOUT_BASE
 
 _LLM_ROLES = ("leader", "worker", "challenger", "peer", "summarizer")
@@ -272,15 +276,29 @@ def build_comparison_outputs(
                 col=2,
             )
 
-        final_bb = blackboards[-1]["state"] if blackboards else None
-        col_markdowns.append(
-            render_compare_blackboard_html(
-                title=label,
-                status=str(run_row.get("status", "?")),
-                total_cost_usd=float(run_row.get("total_cost_usd", 0.0)),
-                board=final_bb,
-            )
+        is_peer_run = (
+            str(run_row.get("room_mode") or "") == "peer"
+            or str(run_row.get("team_mode") or "") == "peer"
         )
+        if is_peer_run:
+            col_markdowns.append(
+                render_compare_peer_summary_html(
+                    title=label,
+                    status=str(run_row.get("status", "?")),
+                    total_cost_usd=float(run_row.get("total_cost_usd", 0.0)),
+                    peer_summary=details.get("peer_summary"),
+                )
+            )
+        else:
+            final_bb = blackboards[-1]["state"] if blackboards else None
+            col_markdowns.append(
+                render_compare_blackboard_html(
+                    title=label,
+                    status=str(run_row.get("status", "?")),
+                    total_cost_usd=float(run_row.get("total_cost_usd", 0.0)),
+                    board=final_bb,
+                )
+            )
 
     while len(col_markdowns) < 3:
         col_markdowns.append("")
