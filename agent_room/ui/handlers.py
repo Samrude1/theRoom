@@ -35,6 +35,7 @@ from ui.renderers import (
     render_blackboard_diff,
     render_blackboard_markdown,
     render_kpi_cards,
+    render_saved_discussion_markdown,
     render_turn_feed,
 )
 
@@ -146,6 +147,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
     """Create store-backed Gradio handlers bound to the given TelemetryStore."""
 
     def handle_load_telemetry_run(run_id: str | None) -> tuple[Any, ...]:
+        empty_filter = gr.update(choices=["All Agents"], value="All Agents")
+        empty_md = render_saved_discussion_markdown([])
         if not run_id:
             return (
                 '<div class="ar-chip" style="margin-bottom:8px;">Showing: <strong>Live Run</strong> (none selected)</div>',
@@ -157,6 +160,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 build_agent_summary_table([]),
                 build_iteration_summary_table([]),
                 build_issue_tracker_table([]),
+                empty_filter,
+                empty_md,
             )
         details = store.get_run_details(run_id)
         if not details:
@@ -171,6 +176,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
                 build_agent_summary_table([]),
                 build_iteration_summary_table([]),
                 build_issue_tracker_table([]),
+                empty_filter,
+                empty_md,
             )
         from report import _compute_wall_clock_ms
 
@@ -228,6 +235,7 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             f'[<code>{_html.escape(str(run_id))}</code>] · {room_mode} · {r_status}'
             f'</div>'
         )
+        agent_names = sorted({t.agent_name for t in parsed_turns if t.agent_name})
         return (
             banner,
             render_kpi_cards(summary),
@@ -238,7 +246,28 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
             build_agent_summary_table(parsed_turns),
             build_iteration_summary_table(parsed_turns),
             build_issue_tracker_table(boards),
+            gr.update(choices=["All Agents", *agent_names], value="All Agents"),
+            render_saved_discussion_markdown(parsed_turns, agent_filter="All Agents"),
         )
+
+    def handle_filter_saved_discussion(run_id: str | None, agent_filter: str | None) -> str:
+        if not run_id:
+            return render_saved_discussion_markdown([])
+        details = store.get_run_details(run_id)
+        if not details:
+            return render_saved_discussion_markdown([])
+        parsed_turns = [TurnRecord.model_validate(t) for t in details["turns"]]
+        return render_saved_discussion_markdown(parsed_turns, agent_filter=agent_filter or "All Agents")
+
+    def handle_download_discussion_md(run_id: str | None) -> Any:
+        if not run_id:
+            return gr.update(visible=False)
+        try:
+            md_path = store.export_run_markdown(run_id, include_transcript=True)
+            return gr.update(value=md_path, visible=True)
+        except Exception as exc:
+            _LOGGER.warning("Markdown discussion export failed for run %s: %s", run_id, exc)
+            return gr.update(visible=False)
 
     def handle_generate_png_report(run_id: str | None) -> Any:
         if not run_id:
@@ -423,6 +452,8 @@ def build_store_handlers(store: TelemetryStore) -> dict[str, Any]:
 
     return {
         "handle_load_telemetry_run": handle_load_telemetry_run,
+        "handle_filter_saved_discussion": handle_filter_saved_discussion,
+        "handle_download_discussion_md": handle_download_discussion_md,
         "handle_generate_png_report": handle_generate_png_report,
         "handle_refresh_leaderboard": handle_refresh_leaderboard,
         "handle_refresh_runs": handle_refresh_runs,

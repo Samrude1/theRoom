@@ -474,3 +474,50 @@ async def test_peer_rolling_chronicle_and_final_rollup(
     assert "Chr R2" in stages
     assert "Chr R4" in stages
     assert "Rollup" in stages
+
+
+def test_render_saved_discussion_markdown_and_agent_filter() -> None:
+    from schemas import TurnRecord
+    from ui.renderers import render_saved_discussion_markdown
+
+    turns = [
+        TurnRecord(
+            run_id="r1",
+            iteration=1,
+            turn_index=0,
+            agent_name="Thinker A",
+            role="peer",
+            model_id="org/a",
+            raw_output="Alpha says build ISRU early.",
+            reasoning_content="Internal thought A",
+            prompt_tokens=10,
+            completion_tokens=15,
+            cost_usd=0.0001,
+            latency_ms=250.0,
+            phase="blind_opening",
+        ),
+        TurnRecord(
+            run_id="r1",
+            iteration=1,
+            turn_index=1,
+            agent_name="Thinker B",
+            role="peer",
+            model_id="org/b",
+            raw_output="Beta says validate first.",
+            prompt_tokens=10,
+            completion_tokens=12,
+            cost_usd=0.0001,
+            latency_ms=200.0,
+            phase="blind_opening",
+        ),
+    ]
+    full_md = render_saved_discussion_markdown(turns, "All Agents")
+    assert "## Full Discussion Log (2 turn(s))" in full_md
+    assert "Alpha says build ISRU early." in full_md
+    assert "Beta says validate first." in full_md
+    assert "Internal thought A" in full_md
+
+    only_a = render_saved_discussion_markdown(turns, "Thinker A")
+    assert "## Agent Chat Log — Thinker A (1 turn(s))" in only_a
+    assert "Alpha says build ISRU early." in only_a
+    assert "Beta says validate first." not in only_a

@@ -401,6 +401,25 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
             label="Challenger Issue Tracker",
             interactive=False,
         )
+        with gr.Accordion("Saved Discussion Rounds (Markdown Log)", open=True):
+            with gr.Row():
+                telemetry_agent_filter = gr.Dropdown(
+                    label="View Agent Chat",
+                    choices=["All Agents"],
+                    value="All Agents",
+                    scale=3,
+                )
+                download_discussion_md_btn = gr.Button(
+                    "Download Full Discussion (.md)",
+                    scale=1,
+                )
+            discussion_md_file = gr.File(
+                label="Download Discussion Markdown",
+                visible=False,
+            )
+            telemetry_md_log = gr.Markdown(
+                value="_Select a saved run above to view every agent's discussion rounds in Markdown._"
+            )
 
     return {
         "telemetry_run_selector": telemetry_run_selector,
@@ -416,6 +435,10 @@ def build_telemetry_tab(initial_choices: list[tuple[str, str]] | None = None) ->
         "agent_summary_table": agent_summary_table,
         "iteration_summary_table": iteration_summary_table,
         "issue_tracker_table": issue_tracker_table,
+        "telemetry_agent_filter": telemetry_agent_filter,
+        "download_discussion_md_btn": download_discussion_md_btn,
+        "discussion_md_file": discussion_md_file,
+        "telemetry_md_log": telemetry_md_log,
     }
 
 

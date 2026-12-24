@@ -491,6 +491,63 @@ def render_peer_summary_markdown(
     return "\n\n".join(parts)
 
 
+def render_saved_discussion_markdown(
+    turns: list[TurnRecord],
+    agent_filter: str = "All Agents",
+) -> str:
+    """Render saved discussion rounds in clean Markdown, optionally filtered to one agent."""
+    if not turns:
+        return "_Select a saved run above to view every agent's discussion rounds in Markdown._"
+
+    cleaned_filter = (agent_filter or "All Agents").strip()
+    if cleaned_filter and cleaned_filter != "All Agents":
+        selected = [t for t in turns if t.agent_name == cleaned_filter]
+        if not selected:
+            return f"_No turns recorded for **{cleaned_filter}**._"
+        header = f"## Agent Chat Log — {cleaned_filter} ({len(selected)} turn(s))"
+    else:
+        selected = turns
+        header = f"## Full Discussion Log ({len(selected)} turn(s))"
+
+    blocks: list[str] = [header]
+    for t in selected:
+        phase = t.phase or t.role
+        if phase == "chronicle":
+            stage = f"Chronicle R{t.iteration}"
+        elif phase == "chronicle_rollup":
+            stage = "Chronicle Rollup"
+        elif phase == "summary":
+            stage = "Neutral Summary"
+        elif phase == "attribution_check":
+            stage = "Attribution Check"
+        elif t.role == "peer":
+            stage = f"Round {t.iteration}"
+        else:
+            stage = f"Iteration {t.iteration}"
+
+        meta = [f"`{t.role}`", f"`{t.model_id}`"]
+        if t.prompt_tokens or t.completion_tokens:
+            meta.append(f"{t.prompt_tokens + t.completion_tokens:,} tok")
+        if t.cost_usd > 0:
+            meta.append(f"${t.cost_usd:.5f}")
+        if t.latency_ms > 0:
+            meta.append(format_duration_ms(t.latency_ms))
+        if t.challenger_verdict and t.challenger_severity is not None:
+            meta.append(f"**{t.challenger_verdict} ({t.challenger_severity}/5)**")
+
+        body = (t.raw_output or "").strip() or "_(empty response)_"
+        block = f"### {stage} · {t.agent_name}\n{' · '.join(meta)}\n\n{body}"
+        if t.reasoning_content:
+            safe_reason = t.reasoning_content.strip()
+            block += (
+                "\n\n<details>\n<summary>Show reasoning chain</summary>\n\n"
+                f"```text\n{safe_reason}\n```\n\n</details>"
+            )
+        blocks.append(block)
+
+    return "\n\n---\n\n".join(blocks)
+
+
 def render_blackboard_markdown(board: BlackboardState | dict[str, Any] | None) -> str:
     """Format a BlackboardState snapshot as readable Markdown."""
     if not board:

@@ -232,6 +232,10 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         agent_summary_table = t2["agent_summary_table"]
         iteration_summary_table = t2["iteration_summary_table"]
         issue_tracker_table = t2["issue_tracker_table"]
+        telemetry_agent_filter = t2["telemetry_agent_filter"]
+        download_discussion_md_btn = t2["download_discussion_md_btn"]
+        discussion_md_file = t2["discussion_md_file"]
+        telemetry_md_log = t2["telemetry_md_log"]
 
         compare_selector = t3["compare_selector"]
         select_latest_btn = t3["select_latest_btn"]
@@ -569,6 +573,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
 
         handlers = build_store_handlers(store)
         handle_load_telemetry_run = handlers["handle_load_telemetry_run"]
+        handle_filter_saved_discussion = handlers["handle_filter_saved_discussion"]
+        handle_download_discussion_md = handlers["handle_download_discussion_md"]
         handle_generate_png_report = handlers["handle_generate_png_report"]
         handle_refresh_leaderboard = handlers["handle_refresh_leaderboard"]
         handle_refresh_runs = handlers["handle_refresh_runs"]
@@ -948,6 +954,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             agent_summary_table,
             iteration_summary_table,
             issue_tracker_table,
+            telemetry_agent_filter,
+            telemetry_md_log,
         ]
         load_telemetry_btn.click(
             fn=handle_load_telemetry_run,
@@ -958,6 +966,16 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             fn=handle_load_telemetry_run,
             inputs=[telemetry_run_selector],
             outputs=_telemetry_outputs,
+        )
+        telemetry_agent_filter.change(
+            fn=handle_filter_saved_discussion,
+            inputs=[telemetry_run_selector, telemetry_agent_filter],
+            outputs=[telemetry_md_log],
+        )
+        download_discussion_md_btn.click(
+            fn=handle_download_discussion_md,
+            inputs=[telemetry_run_selector],
+            outputs=[discussion_md_file],
         )
         generate_png_btn.click(
             fn=handle_generate_png_report,
