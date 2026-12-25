@@ -97,6 +97,7 @@ class RunConfig(BaseModel):
     agents: list[AgentConfig] = Field(default_factory=list)
     reasoning_profile: dict[str, Any] | None = None
     provider_pinning: dict[str, Any] | None = None
+    provider_pinning_by_model: dict[str, dict[str, Any]] = Field(default_factory=dict)
     bench_meta: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -223,11 +224,12 @@ class PeerRunConfig(BaseModel):
     chronicle_model_id: str | None = None
     chronicle_max_tokens: int = Field(default=600, ge=100, le=4096)
     enable_final_chronicle_rollup: bool = False
-    target_words_per_turn: int = Field(default=250, ge=50, le=2000)
+    target_words_per_turn: int | None = Field(default=250, ge=50, le=2000)
     max_budget_usd: float = Field(default=DEFAULT_MAX_BUDGET_USD, ge=0.0)
     max_output_tokens: int | None = Field(default=None, ge=1)
     reasoning_profile: dict[str, Any] | None = None
     provider_pinning: dict[str, Any] | None = None
+    provider_pinning_by_model: dict[str, dict[str, Any]] = Field(default_factory=dict)
     bench_meta: dict[str, Any] = Field(default_factory=dict)
 
 

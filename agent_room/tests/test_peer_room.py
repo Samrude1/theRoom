@@ -521,3 +521,57 @@ def test_render_saved_discussion_markdown_and_agent_filter() -> None:
     assert "## Agent Chat Log — Thinker A (1 turn(s))" in only_a
     assert "Alpha says build ISRU early." in only_a
     assert "Beta says validate first." not in only_a
+
+
+@pytest.mark.asyncio
+async def test_free_length_mode_and_per_model_provider_pinning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from peer_prompts import build_round_robin_messages
+
+    msgs = build_round_robin_messages(
+        topic="Compare approaches",
+        context="",
+        peer=PeerAgentConfig(name="Alpha", model_id="qwen/qwen3.8-flash-next"),
+        all_peer_names=["Alpha", "Beta"],
+        transcript_turns=[(1, "Alpha", "A1"), (1, "Beta", "B1")],
+        round_num=2,
+        total_rounds=3,
+        target_words_per_turn=None,
+    )
+    assert "2–4 short paragraphs" in msgs[0]["content"]
+    assert "aim for ~" not in msgs[0]["content"]
+
+    seen_providers: dict[str, Any] = {}
+
+    async def fake_call(
+        _client: Any,
+        model_id: str,
+        _messages: list[dict[str, str]],
+        **kwargs: Any,
+    ) -> LLMCallResult:
+        seen_providers[model_id] = kwargs.get("provider_pinning")
+        return LLMCallResult(content="ok", prompt_tokens=10, completion_tokens=5, cost_usd=0.0001, latency_ms=20.0)
+
+    monkeypatch.setattr(peer_engine, "call_openrouter", fake_call)
+    store = TelemetryStore(db_path=tmp_path / "pp.db", exports_dir=tmp_path / "exports")
+    cfg = PeerRunConfig(
+        name="Pin Test",
+        topic="Test pinning",
+        peers=[
+            PeerAgentConfig(name="A", model_id="qwen/test"),
+            PeerAgentConfig(name="B", model_id="mistralai/test"),
+        ],
+        num_rounds=1,
+        enable_summary=False,
+        summarizer_model_id="m/scribe",
+        target_words_per_turn=None,
+        provider_pinning_by_model={
+            "qwen/test": {"order": ["Cohere"], "allow_fallbacks": False},
+            "mistralai/test": {"order": ["Mistral"], "allow_fallbacks": False},
+        },
+    )
+    _ = [ev async for ev in peer_engine.run_peer_room(cfg, RunControl(), store=store, client=object())]  # type: ignore[arg-type]
+    assert seen_providers["qwen/test"] == {"order": ["Cohere"], "allow_fallbacks": False}
+    assert seen_providers["mistralai/test"] == {"order": ["Mistral"], "allow_fallbacks": False}

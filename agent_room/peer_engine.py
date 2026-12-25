@@ -213,8 +213,9 @@ async def _call_peer(
         kwargs["max_tokens"] = effective_max
     if config.reasoning_profile is not None:
         kwargs["reasoning_profile"] = config.reasoning_profile
-    if config.provider_pinning is not None:
-        kwargs["provider_pinning"] = config.provider_pinning
+    effective_provider = config.provider_pinning_by_model.get(model_id) or config.provider_pinning
+    if effective_provider is not None:
+        kwargs["provider_pinning"] = effective_provider
     return await call_openrouter(client, model_id, messages, **kwargs)
 
 

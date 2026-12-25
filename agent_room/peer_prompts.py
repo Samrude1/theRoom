@@ -125,7 +125,7 @@ def build_round_robin_messages(
     round_num: int,
     total_rounds: int,
     context_window_rounds: int | None = 2,
-    target_words_per_turn: int = 250,
+    target_words_per_turn: int | None = 250,
     chronicle_text: str | None = None,
     chronicle_through_round: int | None = None,
 ) -> list[dict[str, str]]:
@@ -136,6 +136,11 @@ def build_round_robin_messages(
         if peer.perspective.strip()
         else ""
     )
+    length_rule = (
+        f"- Length: aim for ~{target_words_per_turn} words. Make one sharp, substantive point and do not re-summarize earlier rounds."
+        if target_words_per_turn is not None
+        else "- Length: keep it concise and focused (2–4 short paragraphs). Make one sharp, substantive point and do not re-summarize earlier rounds."
+    )
     system_prompt = (
         f"You are {peer.name}, one of several equal peers in an open discussion."
         f"{perspective_note}\n"
@@ -144,7 +149,7 @@ def build_round_robin_messages(
         "- Anti-sycophancy: avoid empty flattery or polite agreement purely for harmony.\n"
         "- Consensus is NOT required or rewarded. It is completely valid to disagree all the way to the end.\n"
         "- If you remain unconvinced, say so clearly and explain why. If an argument genuinely changed your view, explain exactly what shifted it.\n"
-        f"- Length: aim for ~{target_words_per_turn} words. Make one sharp, substantive point and do not re-summarize earlier rounds."
+        f"{length_rule}"
     )
     user_prompt = (
         f"{_format_topic_block(topic, context)}\n\n---\n\n"

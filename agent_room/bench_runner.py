@@ -125,6 +125,13 @@ def build_plan(
                         ),
                         "reasoning_profile": defaults.get("reasoning_profile"),
                         "provider_pinning": defaults.get("provider_pinning"),
+                        "provider_pinning_by_model": dict(
+                            defaults.get("provider_pinning_by_model") or {}
+                        ),
+                        "target_words_per_turn": test.get(
+                            "target_words_per_turn",
+                            defaults.get("target_words_per_turn", 250),
+                        ),
                         "max_output_tokens": defaults.get("max_tokens_per_turn"),
                         "summarizer_model_id": defaults.get("summarizer_model_id"),
                         "temperature": float(defaults.get("temperature", 0.3)),
@@ -150,6 +157,8 @@ async def _execute_one(
         "context_policy": item["context_policy"],
         "reasoning_profile": item["reasoning_profile"],
         "provider_pinning": item["provider_pinning"],
+        "provider_pinning_by_model": item["provider_pinning_by_model"],
+        "target_words_per_turn": item["target_words_per_turn"],
         "prompt_hash": item["prompt_hash"],
     }
     run_name = f"{item['test_id']} | {item['matrix_label']} | s{item['random_seed']}"
@@ -176,10 +185,12 @@ async def _execute_one(
             enable_attribution_check=bool(test.get("enable_attribution_check", False)),
             system_override=test.get("system_override"),
             context_window_rounds=_resolve_context_window(item["context_policy"]),
+            target_words_per_turn=item["target_words_per_turn"],
             max_budget_usd=item["max_budget_usd"],
             max_output_tokens=item["max_output_tokens"],
             reasoning_profile=item["reasoning_profile"],
             provider_pinning=item["provider_pinning"],
+            provider_pinning_by_model=item["provider_pinning_by_model"],
             bench_meta=bench_meta,
         )
         run_id = cfg.run_id
@@ -202,6 +213,7 @@ async def _execute_one(
             challenger_model=seats[2] if len(seats) >= 3 else seats[0],
             reasoning_profile=item["reasoning_profile"],
             provider_pinning=item["provider_pinning"],
+            provider_pinning_by_model=item["provider_pinning_by_model"],
             bench_meta=bench_meta,
         )
         run_id = t_cfg.run_id
