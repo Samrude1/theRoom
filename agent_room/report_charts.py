@@ -418,10 +418,18 @@ def generate_run_charts(
             slowest_idx = int(ordered["latency_s"].idxmax())
             slow_row = ordered.loc[slowest_idx]
             share_pct = (slow_row["latency_s"] / sum_lat * 100.0) if sum_lat > 0 else 0.0
+            max_end4 = float(ordered["rel_end_s"].max()) or 1.0
+            near_right = float(slow_row["rel_end_s"]) > 0.72 * max_end4
             ax4.text(
-                float(slow_row["rel_end_s"]), slowest_idx,
+                float(slow_row["rel_end_s"]) - (max_end4 * 0.02 if near_right else 0.0),
+                slowest_idx,
                 f" {slow_row['latency_s']:.2f}s ({share_pct:.0f}%)",
-                color="#fb7185", va="center", ha="left", fontsize=7, fontweight="bold",
+                color="#ffffff" if near_right else "#fb7185",
+                va="center",
+                ha="right" if near_right else "left",
+                fontsize=7,
+                fontweight="bold",
+                bbox={"facecolor": "#0f172a", "alpha": 0.75, "edgecolor": "none", "pad": 1.0} if near_right else None,
             )
             ax4.set_yticks(y_pos)
             ax4.set_yticklabels(y_labels, fontsize=7)
