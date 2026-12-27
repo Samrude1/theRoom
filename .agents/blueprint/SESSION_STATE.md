@@ -5,32 +5,29 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-27T23:49+02:00`
-- **Branch / Latest Commit**: `main` (ready to commit & push parallel Team Workers, Plateau Early Stop, Reasoning Cap UI, Challenger offline rule, and README sync)
-- **Code Stability**: 🟢 Stable — **39/39** tests passing (0 warnings) + `compileall` clean + live Peer & Dynamic Team runs verified.
+- **Timestamp**: `2026-12-28T00:56+02:00`
+- **Branch / Latest Commit**: `main` (ready to commit & push fail-fast empty-`length` fix)
+- **Code Stability**: 🟢 Stable — **39/39** tests passing (0 warnings) + `compileall` clean.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Clean A/B Benchmarking (`4e8cb6a`)**, **`T1`–`T5` Fixes (`33792b5`)**, and **Challenger/Panel 6 Polish (`5a490a1`)**:
-  - Free-length qualitative mode (`target_words_per_turn=None`), per-model `provider_pinning_by_model`, `T5` Finnish language fix, `T1_vs_T5_parity` DB persistence, design-vs-execution Challenger rule, staggered Panel 6 outlier labels.
-- **OpenRouter Optimization Batch**:
-  - **Parallel Team Workers (`asyncio.gather`)** in `engine.py` (`parallel_workers=True` default in `schemas.py`) — cuts Team Room wait time by ~3×.
-  - **Plateau / Diminishing-Returns Early Stop** (`plateau_early_stop_rounds`, Tab 1 default `2`, `0 = off`) — gracefully completes runs if severity stalls without improving.
-  - **Reasoning Cap UI Dropdown** in Tab 1 (`Model Default`, `Low Effort`, `Medium Effort`, `Max 2000 Reasoning Tokens`) wired into both Team & Peer runs.
-  - **Challenger Offline Live-Fact Rule** in `prompts.py` (no `REVISE` loops over un-browsable live prices/opening hours/schedules).
-  - Updated `test_active_process_indicators_and_engine_status_events` in `test_smoke.py` for parallel workers (**39/39** passing).
-  - Synced `README.md`.
+- **Parallel Workers, Plateau Stop, Reasoning Cap UI & Offline Rule (`33dc59e`)**:
+  - Parallelized Team Workers via `asyncio.gather()` (`parallel_workers=True`), added `plateau_early_stop_rounds` (default `2`), exposed Reasoning Cap dropdown in Tab 1, and added Challenger offline live-fact rule. Synced `README.md`.
+- **Live Run Catch & Fix (`98d736f800c5`)**:
+  - Caught `deepseek/deepseek-v4-flash-vision-exp` hitting a **131,072-token** (`100%` reasoning, `0` visible, `$0.08484`, `1,073.8s`) infinite reasoning loop — which was doubled by our empty-response retry.
+  - Meanwhile, `mistralai/voxtral-small-24b-2507` (5 calls: `$0.0024`, `34.7s`, `0%` reasoning) and `google/gemini-2.5-flash-lite` (8 calls: `$0.0101`, `51.8s`) flew cleanly.
+  - Fixed `agent_room/llm_client.py` to **fail fast without retrying** empty responses when `finish_reason == "length"`. Updated `test_p1_reliability.py` to cover both `stop` (retries once) and `length` (0 retries).
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Restart `python agent_room/app.py` and test a 3–4 iteration **Dynamic Team** run with **Parallel Workers**, **Reasoning Cap = `Low Effort`**, and **Plateau Early Stop = `2`** to compare speed & cost directly against `cfc50df52a4d` (`9m 53s`, `$0.0333`).
-- **Target Files**: `agent_room/engine.py`, `agent_room/ui/tabs.py`, `agent_room/prompts.py`
+- **Next Task**: Run a clean 3-iteration Dynamic Team dinner-party or Peer benchmark using non-experimental chat models (avoiding `deepseek-v4-flash-vision-exp` without a hard `max_tokens` cap) and compare speed with **Parallel Workers** + **Reasoning Cap = `Low Effort`**.
+- **Target Files**: `agent_room/llm_client.py`, `agent_room/engine.py`, `agent_room/ui/tabs.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `agent_room/engine.py`
-3. `agent_room/prompts.py`
+2. `agent_room/llm_client.py`
+3. `agent_room/engine.py`

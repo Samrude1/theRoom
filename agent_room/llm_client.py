@@ -175,7 +175,7 @@ async def call_openrouter(
             cost_usd = 0.0
 
         if not content:
-            if not empty_retried and retries < max_retries:
+            if not empty_retried and retries < max_retries and str(finish_reason) != "length":
                 empty_retried = True
                 retries += 1
                 delay = base_delay_seconds * (0.8 + random.random() * 0.4)

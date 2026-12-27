@@ -243,3 +243,11 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **Reasoning Cap Dropdown (`ui/tabs.py`, `app.py`)**: Exposed `Model Default / Low Effort / Medium Effort / Max 2000 Reasoning Tokens` directly in Tab 1 for both Team and Peer modes.
 - **Challenger Offline Live-Fact Rule (`prompts.py`)**: Instructed Challenger not to stall in `REVISE` over un-browsable live prices/schedules when flagged as pre-flight checks.
 - **Verification**: Updated `test_active_process_indicators_and_engine_status_events` in `test_smoke.py`; `compileall` clean; **39/39** pytest tests passing (0 warnings). Synced `README.md`.
+
+
+---
+
+### 2026-12-28 — Fail Fast on Empty `finish_reason='length'` Responses
+- **Live Run Finding (`98d736f800c5`)**: `deepseek/deepseek-v4-flash-vision-exp` (DeepInfra) hit a `131,072`-token (`100%` reasoning, `0` visible, `$0.08484`, `1,073.8s`) loop and was auto-retried once, doubling cost/wait.
+- **Fix**: Updated `agent_room/llm_client.py` so empty completions with `finish_reason == "length"` fail fast (`0` retries), while transient empty `"stop"` responses still retry once.
+- **Verification**: Updated `agent_room/tests/test_p1_reliability.py` (**5 passed in 3.06s**, 0 warnings) + `compileall` clean.

@@ -105,10 +105,11 @@ async def test_call_openrouter_does_not_retry_auth_error() -> None:
 
 @pytest.mark.asyncio
 async def test_call_openrouter_empty_completion_retries_once_then_errors() -> None:
+    # Transient empty stop responses retry once.
     client, stub = _stub_client(
         [
-            _fake_response("   ", finish_reason="length", reasoning_tokens=120),
-            _fake_response("", finish_reason="length", reasoning_tokens=200),
+            _fake_response("   ", finish_reason="stop", reasoning_tokens=0),
+            _fake_response("", finish_reason="stop", reasoning_tokens=0),
         ]
     )
     res = await call_openrouter(
@@ -120,10 +121,29 @@ async def test_call_openrouter_empty_completion_retries_once_then_errors() -> No
     )
     assert res.error is not None
     assert "EmptyResponse" in res.error
-    assert "finish_reason=length" in res.error
-    assert "reasoning_tokens=200" in res.error
     assert res.retries == 1
     assert len(stub.calls) == 2
+
+    # Truncated empty length responses (runaway reasoning loops) fail fast with zero retries.
+    client2, stub2 = _stub_client(
+        [
+            _fake_response("", finish_reason="length", reasoning_tokens=131072),
+            _fake_response("never called", finish_reason="stop", reasoning_tokens=0),
+        ]
+    )
+    res2 = await call_openrouter(
+        client2,  # type: ignore[arg-type]
+        "deepseek/deepseek-v4-flash-vision-exp",
+        [{"role": "user", "content": "hi"}],
+        max_retries=3,
+        base_delay_seconds=0.0,
+    )
+    assert res2.error is not None
+    assert "EmptyResponse" in res2.error
+    assert "finish_reason=length" in res2.error
+    assert "reasoning_tokens=131072" in res2.error
+    assert res2.retries == 0
+    assert len(stub2.calls) == 1
 
 
 @pytest.mark.asyncio
