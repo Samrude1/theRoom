@@ -488,20 +488,29 @@ def generate_run_charts(
                     edgecolors=_TEXT, linewidths=0.7, alpha=0.95,
                     label=f"{lbl} (reas)" if not (~reas_mask).any() else None,
                 )
-        # Flag outliers > 2x agent median (skip single-call agents like Summarizer)
+        # Flag top outliers > 2x agent median (cap at 4 labels & stagger to avoid overlap)
         max_lat6 = float(df["latency_s"].max()) if not df.empty else 0.0
+        outliers: list[tuple[float, Any, float]] = []
         for _, row in df.iterrows():
             a_name = row["agent_name"]
             med = float(agent_medians.get(a_name, 0.0))
             if agent_counts.get(a_name, 0) > 1 and med > 0 and row["latency_s"] > 2.0 * med:
-                ratio = row["latency_s"] / med
-                near_left = max_lat6 > 0 and float(row["latency_s"]) < 0.35 * max_lat6
-                ax6.annotate(
-                    f"{row['display_phase']} ({row['latency_s']:.1f}s, {ratio:.1f}x)",
-                    xy=(row["latency_s"], row["tokens_per_sec"]),
-                    xytext=(6 if near_left else -8, 8), textcoords="offset points",
-                    ha="left" if near_left else "right", color="#fb7185", fontsize=7, fontweight="bold",
-                )
+                outliers.append((float(row["latency_s"]), row, float(row["latency_s"]) / med))
+        outliers.sort(key=lambda item: item[0], reverse=True)
+        for rank, (_lat, row, ratio) in enumerate(outliers[:4]):
+            near_left = max_lat6 > 0 and float(row["latency_s"]) < 0.35 * max_lat6
+            y_off = 10 + (rank % 3) * 12
+            ax6.annotate(
+                f"{row['display_phase']} ({row['latency_s']:.1f}s, {ratio:.1f}x)",
+                xy=(row["latency_s"], row["tokens_per_sec"]),
+                xytext=(6 if near_left else -8, y_off),
+                textcoords="offset points",
+                ha="left" if near_left else "right",
+                color="#fb7185",
+                fontsize=6.8,
+                fontweight="bold",
+                bbox={"facecolor": "#0f172a", "alpha": 0.80, "edgecolor": "none", "pad": 1.2},
+            )
         ax6.legend(facecolor=_PANEL_BG, edgecolor=_BORDER, labelcolor=_TEXT, fontsize=6.5, loc="best")
 
         # Conditional bottom Challenger severity row for Team runs
