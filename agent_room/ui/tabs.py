@@ -275,6 +275,23 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
                         label="Early Stopping (Team Room only: APPROVE, severity <= 2, no open issues)",
                         value=False,
                     )
+                    plateau_early_stop = gr.Number(
+                        label="Plateau Early Stop (iters without severity drop; 0 = off)",
+                        value=2,
+                        minimum=0,
+                        maximum=10,
+                        precision=0,
+                    )
+                reasoning_effort = gr.Dropdown(
+                    label="Reasoning Cap (reduces hidden thinking cost & latency)",
+                    choices=[
+                        ("Model Default", "default"),
+                        ("Low Effort (effort=low)", "low"),
+                        ("Medium Effort (effort=medium)", "medium"),
+                        ("Max 2000 Reasoning Tokens", "cap_2000"),
+                    ],
+                    value="default",
+                )
                 max_budget_usd = gr.Number(
                     label="Budget Cap (USD)",
                     value=DEFAULT_MAX_BUDGET_USD,
@@ -381,6 +398,8 @@ def build_live_room_tab(store: TelemetryStore) -> dict[str, Any]:
         "max_budget_usd": max_budget_usd,
         "repeat_runs": repeat_runs,
         "early_stopping": early_stopping,
+        "plateau_early_stop": plateau_early_stop,
+        "reasoning_effort": reasoning_effort,
         "start_btn": start_btn,
         "stop_btn": stop_btn,
         "status_banner": status_banner,

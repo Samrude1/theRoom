@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import queue
 import threading
 from typing import Any, AsyncGenerator
@@ -606,6 +607,8 @@ async def run_room(
         all_names = [a.name for a in agents]
         previous_summary = ""
         previous_critique = ""
+        best_severity: int | None = None
+        stalled_rounds = 0
 
         for iteration in range(1, config.max_iterations + 1):
             halt = _check_halt(control, tracker, config)
@@ -684,65 +687,136 @@ async def run_room(
                 for ev in hitl_events:
                     yield ev
 
-                for worker in workers:
+                if config.parallel_workers and len(workers) > 1:
                     halt = _check_halt(control, tracker, config)
                     if halt:
                         final_status = halt
                         stop_outer = True
                         break
-
                     yield _make_active_event(
                         tracker,
-                        agent_name=worker.name,
+                        agent_name="All Workers",
                         role="worker",
-                        model_id=worker.model_id,
-                        phase="Drafting response",
+                        model_id="parallel",
+                        phase=f"Drafting responses in parallel ({len(workers)} workers)",
                         label="Thinking...",
                         iteration=iteration,
                         max_iterations=config.max_iterations,
                     )
-                    w_msgs = build_worker_messages(
-                        config=config,
-                        agent_name=worker.name,
-                        agent_system_prompt=worker.system_prompt,
-                        teammates=all_names,
-                        board=board,
-                        current_turns=current_turns,
-                        iteration=iteration,
-                        previous_summary=previous_summary,
-                        human_messages=human_notes,
+                    worker_msgs_list = [
+                        build_worker_messages(
+                            config=config,
+                            agent_name=worker.name,
+                            agent_system_prompt=worker.system_prompt,
+                            teammates=all_names,
+                            board=board,
+                            current_turns=current_turns,
+                            iteration=iteration,
+                            previous_summary=previous_summary,
+                            human_messages=human_notes,
+                        )
+                        for worker in workers
+                    ]
+                    worker_results = await asyncio.gather(
+                        *[
+                            _execute_agent_call(
+                                store=store,
+                                config=config,
+                                tracker=tracker,
+                                client=client,
+                                agent=worker,
+                                iteration=iteration,
+                                turn_index=turn_index + offset,
+                                messages=w_msgs,
+                                error_prefix="Worker call failed",
+                            )
+                            for offset, (worker, w_msgs) in enumerate(
+                                zip(workers, worker_msgs_list)
+                            )
+                        ]
                     )
-                    w_res, err_ev = await _execute_agent_call(
-                        store=store,
-                        config=config,
-                        tracker=tracker,
-                        client=client,
-                        agent=worker,
-                        iteration=iteration,
-                        turn_index=turn_index,
-                        messages=w_msgs,
-                        error_prefix="Worker call failed",
-                    )
-                    if err_ev is not None:
-                        final_status = "error"
-                        yield err_ev
-                        stop_outer = True
-                        break
+                    for worker, w_msgs, (w_res, err_ev) in zip(
+                        workers, worker_msgs_list, worker_results
+                    ):
+                        if err_ev is not None:
+                            final_status = "error"
+                            yield err_ev
+                            stop_outer = True
+                            break
+                        yield _finalize_turn_event(
+                            store=store,
+                            config=config,
+                            tracker=tracker,
+                            agent=worker,
+                            iteration=iteration,
+                            turn_index=turn_index,
+                            raw_output=w_res.content,
+                            input_messages=w_msgs,
+                            llm_result=w_res,
+                            message=f"Iteration {iteration}: {worker.name} responded.",
+                        )
+                        turn_index += 1
+                        current_turns.append((worker.name, "worker", w_res.content))
+                else:
+                    for worker in workers:
+                        halt = _check_halt(control, tracker, config)
+                        if halt:
+                            final_status = halt
+                            stop_outer = True
+                            break
 
-                    yield _finalize_turn_event(
-                        store=store,
-                        config=config,
-                        tracker=tracker,
-                        agent=worker,
-                        iteration=iteration,
-                        turn_index=turn_index,
-                        raw_output=w_res.content,
-                        input_messages=w_msgs,
-                        llm_result=w_res,
-                        message=f"Iteration {iteration}: {worker.name} responded.",
-                    )
-                    turn_index += 1
-                    current_turns.append((worker.name, "worker", w_res.content))
+                        yield _make_active_event(
+                            tracker,
+                            agent_name=worker.name,
+                            role="worker",
+                            model_id=worker.model_id,
+                            phase="Drafting response",
+                            label="Thinking...",
+                            iteration=iteration,
+                            max_iterations=config.max_iterations,
+                        )
+                        w_msgs = build_worker_messages(
+                            config=config,
+                            agent_name=worker.name,
+                            agent_system_prompt=worker.system_prompt,
+                            teammates=all_names,
+                            board=board,
+                            current_turns=current_turns,
+                            iteration=iteration,
+                            previous_summary=previous_summary,
+                            human_messages=human_notes,
+                        )
+                        w_res, err_ev = await _execute_agent_call(
+                            store=store,
+                            config=config,
+                            tracker=tracker,
+                            client=client,
+                            agent=worker,
+                            iteration=iteration,
+                            turn_index=turn_index,
+                            messages=w_msgs,
+                            error_prefix="Worker call failed",
+                        )
+                        if err_ev is not None:
+                            final_status = "error"
+                            yield err_ev
+                            stop_outer = True
+                            break
+
+                        yield _finalize_turn_event(
+                            store=store,
+                            config=config,
+                            tracker=tracker,
+                            agent=worker,
+                            iteration=iteration,
+                            turn_index=turn_index,
+                            raw_output=w_res.content,
+                            input_messages=w_msgs,
+                            llm_result=w_res,
+                            message=f"Iteration {iteration}: {worker.name} responded.",
+                        )
+                        turn_index += 1
+                        current_turns.append((worker.name, "worker", w_res.content))
                 if stop_outer:
                     break
             if stop_outer:
@@ -922,6 +996,28 @@ async def run_room(
                         f"Early stopping triggered at Iteration {iteration} "
                         f"(APPROVE, severity {evaluation.severity} <= {config.early_stop_max_severity}, "
                         "no open issues)."
+                    ),
+                )
+                break
+
+            if best_severity is None or evaluation.severity < best_severity:
+                best_severity = evaluation.severity
+                stalled_rounds = 0
+            else:
+                stalled_rounds += 1
+
+            if (
+                config.plateau_early_stop_rounds is not None
+                and stalled_rounds >= config.plateau_early_stop_rounds
+            ):
+                final_status = "completed"
+                yield RoomEvent(
+                    event_type="status",
+                    summary=tracker.snapshot(),
+                    message=(
+                        f"Plateau early stop at Iteration {iteration}: "
+                        f"severity did not improve below {best_severity}/5 for "
+                        f"{stalled_rounds} consecutive iteration(s)."
                     ),
                 )
                 break

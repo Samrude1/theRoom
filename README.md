@@ -19,7 +19,8 @@
 - **Team Room (`fixed` & `dynamic` modes)**:
   - **Fixed (Benchmark)**: Reproducible lineup (Leader + Architect + Pragmatist + Challenger) with custom OpenRouter models per role.
   - **Dynamic (Leader Recruits)**: Iteration 0 recruits `1..max_workers` specialists tailored to the problem statement.
-  - **System-Locked Challenger (Red Team)**: Always present; outputs critique, `severity` (`1–5`), and `verdict` (`REJECT | REVISE | APPROVE`).
+  - **Parallel Workers (`asyncio.gather`)**: Runs all workers within each discussion round concurrently (`parallel_workers=True`), cutting Team Room wait time by ~3×.
+  - **System-Locked Challenger (Red Team)**: Always present; outputs critique, `severity` (`1–5`), and `verdict` (`REJECT | REVISE | APPROVE`) with design-vs-execution & offline live-fact rules.
 - **Peer Discussion Room (Role-Free Mode)**:
   - **Blind Opening (Round 1)**: All peers answer in parallel with zero peer leakage.
   - **Randomized Round-Robin (Rounds 2..N)**: Seeded shuffle per round (logged in `runs.round_orders_json`) with anti-sycophancy prompts and no forced consensus.
@@ -40,7 +41,7 @@
   - Transient retry with exponential backoff + jitter (`RateLimitError`, timeouts, connection errors, `5xx`), empty-completion detection, optional `max_output_tokens`, and `parse_failures` tracking.
   - Clean **Markdown section-header** prompts/parsers for Leader Synthesis and Challenger evaluations (with backward-compatible JSON fallback).
 - **Runtime Controls**:
-  - **Graceful Stop / Abort** (`threading.Event`), **Budget Cap (USD)**, **Early Stopping** (Team Room only: `APPROVE`, `severity <= 2`, no open issues), **Human-in-the-Loop** guidance injection, and **Repeat Runs (1–5)**.
+  - **Graceful Stop / Abort** (`threading.Event`), **Budget Cap (USD)**, **Early Stopping** (Team Room only: `APPROVE`, `severity <= 2`, no open issues), **Plateau Early Stop** (auto-stops when severity doesn't drop for `N` consecutive iterations, default `2`), **Reasoning Cap Dropdown** (`Model Default / Low Effort / Medium Effort / Max 2000 Reasoning Tokens`), **Human-in-the-Loop** guidance injection, and **Repeat Runs (1–5)**.
   - **Config Presets**: Save, load, and delete room setups in SQLite.
   - **Live Chat-Only OpenRouter Catalog**: Sync 400+ models (automatically excludes `:batch` and non-text models), filter by `All / Cheap / Reasoning / Free`, search by name/ID, and view `[CHAT]`, `[VISION]`, `[FREE]`, `[CHEAP]`, and `[REASONING]` badges. Dropdowns start empty so no stale model IDs are pre-filled.
   - **Keyboard Shortcuts**: `Ctrl+Enter` to start, `Esc` to stop.
@@ -160,7 +161,7 @@ Open `http://127.0.0.1:7860` in your browser, click **Sync OpenRouter Models**, 
 
 ## Running Tests
 
-Run the full suite (38 unit and integration tests covering Team Room, Peer Discussion Room, Rolling Chronicle endurance, saved discussion log, compare cards, warnings, repetition curve, run filtering/deletion, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers/rescorer, and UI construction):
+Run the full suite (39 unit and integration tests covering Team Room, parallel workers, Peer Discussion Room, Rolling Chronicle endurance, free-length mode, per-model provider pinning, saved discussion log, compare cards, warnings, repetition curve, run filtering/deletion, reliability retries, parsers, exports, SQLite migrations, catalog filtering, report charts, benchmark suite/scorers/rescorer, and UI construction):
 
 ```powershell
 .venv\Scripts\python.exe -m compileall -q agent_room

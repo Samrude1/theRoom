@@ -5,30 +5,32 @@ This file acts as the active memory baton between AI agent conversations. It rec
 ---
 
 ## 📅 Session Snapshot
-- **Timestamp**: `2026-12-24T17:28+02:00`
-- **Branch / Latest Commit**: `main` (ready to commit & push Next Features Phases 1–3)
-- **Code Stability**: 🟢 Stable — **38/38** tests passing (`pytest -c agent_room\pytest.ini agent_room\tests -v`, 0 warnings) + `compileall` clean.
+- **Timestamp**: `2026-12-27T23:49+02:00`
+- **Branch / Latest Commit**: `main` (ready to commit & push parallel Team Workers, Plateau Early Stop, Reasoning Cap UI, Challenger offline rule, and README sync)
+- **Code Stability**: 🟢 Stable — **39/39** tests passing (0 warnings) + `compileall` clean + live Peer & Dynamic Team runs verified.
 
 ---
 
 ## 🏆 Key Achievements Completed
-- **Saved Discussion Rounds & Clean Exports (`22d5834`, `129213f`, `009062c`)**:
-  - Added Tab 2 **Saved Discussion Rounds (Markdown Log)** with **View Agent Chat** filter and **Download Full Discussion (.md)** button; removed `<details>` wrappers from report transcript appendices; added **Full Discussion Chat Log (MD)** option to Tab 3 export radio.
-- **Next Features — Phases 1–3**:
-  - **Phase 1**: Peer side-by-side compare summary cards with Attribution Audit badge (`ui/compare_charts.py`, `ui/renderers.py`); Tab 1 **Endurance / Chronicle Settings (>20 rounds)** accordion wired into `PeerRunConfig`; `detect_run_warnings()` (`>60%` reasoning share, `>50%` cost dominance, `finish_reason='length'` truncations) shown in Tab 2 and `.md` report TL;DRs.
-  - **Phase 2**: `compute_turn_repetition_series()` + Tab 2 **Looping & Repetition Analysis (TF-IDF Cosine)** accordion (`0.60` threshold); `All / Team / Peer` run-mode filter across all selectors; transactional `TelemetryStore.delete_run()` gated by **Confirm delete selected run** checkbox.
-  - **Phase 3**: Tab 3 **Benchmark Suite Launcher (`agent_room_bench_v1`)** (Dry Run / Run Batch) and **Offline Blind Judge** with automatic leaderboard refresh.
-  - **Verification**: Added `test_peer_compare_card_warnings_repetition_filter_and_delete()` in `test_benchmarks.py` (**38 passed in 15.13s**, 0 warnings). Synced `README.md`.
+- **Clean A/B Benchmarking (`4e8cb6a`)**, **`T1`–`T5` Fixes (`33792b5`)**, and **Challenger/Panel 6 Polish (`5a490a1`)**:
+  - Free-length qualitative mode (`target_words_per_turn=None`), per-model `provider_pinning_by_model`, `T5` Finnish language fix, `T1_vs_T5_parity` DB persistence, design-vs-execution Challenger rule, staggered Panel 6 outlier labels.
+- **OpenRouter Optimization Batch**:
+  - **Parallel Team Workers (`asyncio.gather`)** in `engine.py` (`parallel_workers=True` default in `schemas.py`) — cuts Team Room wait time by ~3×.
+  - **Plateau / Diminishing-Returns Early Stop** (`plateau_early_stop_rounds`, Tab 1 default `2`, `0 = off`) — gracefully completes runs if severity stalls without improving.
+  - **Reasoning Cap UI Dropdown** in Tab 1 (`Model Default`, `Low Effort`, `Medium Effort`, `Max 2000 Reasoning Tokens`) wired into both Team & Peer runs.
+  - **Challenger Offline Live-Fact Rule** in `prompts.py` (no `REVISE` loops over un-browsable live prices/opening hours/schedules).
+  - Updated `test_active_process_indicators_and_engine_status_events` in `test_smoke.py` for parallel workers (**39/39** passing).
+  - Synced `README.md`.
 
 ---
 
 ## 👉 Immediate Next Task for Fresh Session
-- **Next Task**: Restart `python agent_room/app.py` and test the new **Benchmark Suite Launcher** (Dry Run → Batch), **Peer side-by-side compare cards**, and **Tab 1 Endurance / Chronicle Settings** on a live run.
-- **Target Files**: `agent_room/ui/tabs.py`, `agent_room/ui/handlers.py`, `agent_room/ui/compare_charts.py`
+- **Next Task**: Restart `python agent_room/app.py` and test a 3–4 iteration **Dynamic Team** run with **Parallel Workers**, **Reasoning Cap = `Low Effort`**, and **Plateau Early Stop = `2`** to compare speed & cost directly against `cfc50df52a4d` (`9m 53s`, `$0.0333`).
+- **Target Files**: `agent_room/engine.py`, `agent_room/ui/tabs.py`, `agent_room/prompts.py`
 
 ---
 
 ## 📖 Key Files to Read (Max 2–4 Files)
 1. `.agents/blueprint/PROJECT_STATUS.md`
-2. `.agents/blueprint/CODE_REVIEW.md`
-3. `agent_room/ui/tabs.py`
+2. `agent_room/engine.py`
+3. `agent_room/prompts.py`

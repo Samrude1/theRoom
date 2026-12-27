@@ -529,7 +529,7 @@ async def test_active_process_indicators_and_engine_status_events(tmp_path: Path
     active_events = [
         ev for ev in events if ev.event_type == "status" and ev.meta.get("active_agent")
     ]
-    assert len(active_events) >= 5  # Leader focus + 2 workers + Challenger + Synthesis
+    assert len(active_events) >= 4  # Leader focus + parallel Workers + Challenger + Synthesis
     for ev in active_events:
         assert ev.meta["active_model"]
         assert ev.meta["active_phase"]
@@ -537,7 +537,7 @@ async def test_active_process_indicators_and_engine_status_events(tmp_path: Path
 
     phases = {ev.meta["active_phase"] for ev in active_events}
     assert "Setting iteration focus" in phases
-    assert "Drafting response" in phases
+    assert any("Drafting response" in p for p in phases)
     assert "Red Team evaluation" in phases
     assert "Synthesizing Blackboard" in phases
 

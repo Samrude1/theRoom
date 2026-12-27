@@ -89,6 +89,8 @@ class RunConfig(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1)
     early_stopping: bool = False
     early_stop_max_severity: int = Field(default=2, ge=1, le=5)
+    plateau_early_stop_rounds: int | None = Field(default=None, ge=2, le=10)
+    parallel_workers: bool = True
     leader_model: str = DEFAULT_LEADER_MODEL
     worker_models: list[str] = Field(
         default_factory=lambda: [DEFAULT_WORKER_1_MODEL, DEFAULT_WORKER_2_MODEL]

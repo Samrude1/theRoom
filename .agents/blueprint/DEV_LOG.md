@@ -224,3 +224,22 @@ Chronological record of architectural decisions, completed sprints, and developm
   - **Phase 2**: Extracted `compute_turn_repetition_series()` + Tab 2 **Looping & Repetition Analysis** chart, `All / Team / Peer` run-mode filter across all selectors, and transactional `TelemetryStore.delete_run()` with confirmation checkbox.
   - **Phase 3**: Tab 3 **Benchmark Suite Launcher (`agent_room_bench_v1`)** (Dry Run / Run Batch) and **Offline Blind Judge** with automatic leaderboard refresh.
   - **Verification**: Added unit tests in `test_benchmarks.py`; `compileall` clean; `pytest`: **38 passed in 15.13s** (0 warnings). Synced `README.md`.
+
+
+---
+
+### 2026-12-27 — Clean A/B Upgrades, T5 Fix, Challenger Calibration & Live Dynamic Team Runs
+- **A/B Upgrades (`4e8cb6a`)**: Added `target_words_per_turn=None` qualitative mode and `provider_pinning_by_model` across `schemas.py`, `peer_prompts.py`, `peer_engine.py`, `engine.py`, and `bench_runner.py` (**39/39** tests passing).
+- **`T1`–`T5` Fixes (`33792b5`)**: Passed `language` (`en`/`fi`) into Peer round-robin prompts to fix `T5` English contradiction; persisted `T1_vs_T5_parity` to `bench_scores`.
+- **Challenger & Chart Fixes (`5a490a1`)**: After analyzing `5bb4b68c21e9` (`$0.4099`, 61m, stuck at `4/5` demanding signed DPAs/tests) vs. `e5cb2ef242dd` (`$0.0620`) & `ca824617475e` (`$0.0837`), added design-vs-execution rule to `CHALLENGER_SYSTEM_PROMPT` and staggered/capped Panel 6 outlier labels in `report_charts.py`.
+- **Live Verification (`cfc50df52a4d` — `weekend road trip`)**: Dynamic Team with Gemini Flash Lite Leader + Challenger ran in `9m 53s` for `$0.0333` (12.3× cheaper, 6.2× faster, severity `3 → 3 → 3`, Blackboard `8 → 5 → 7`, `0` parse failures/truncations). Identified Workers' hidden reasoning (`93%` on `mistral-5-nano`, `83%` on `deepseek-v4-flash-latest`) as the remaining latency driver.
+
+
+---
+
+### 2026-12-27 (Late) — Parallel Workers, Plateau Early Stop, Reasoning Cap UI & Offline Challenger Rule
+- **Parallel Team Workers (`engine.py`, `schemas.py`)**: Replaced sequential worker loop with `asyncio.gather()` when `parallel_workers=True` (~3× faster Team Room).
+- **Plateau Early Stop (`engine.py`, `schemas.py`, `ui/tabs.py`, `app.py`)**: Added `plateau_early_stop_rounds` (default `2` in Tab 1) to halt gracefully when severity fails to drop for consecutive iterations.
+- **Reasoning Cap Dropdown (`ui/tabs.py`, `app.py`)**: Exposed `Model Default / Low Effort / Medium Effort / Max 2000 Reasoning Tokens` directly in Tab 1 for both Team and Peer modes.
+- **Challenger Offline Live-Fact Rule (`prompts.py`)**: Instructed Challenger not to stall in `REVISE` over un-browsable live prices/schedules when flagged as pre-flight checks.
+- **Verification**: Updated `test_active_process_indicators_and_engine_status_events` in `test_smoke.py`; `compileall` clean; **39/39** pytest tests passing (0 warnings). Synced `README.md`.

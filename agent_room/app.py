@@ -211,6 +211,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         max_budget_usd = t1["max_budget_usd"]
         repeat_runs = t1["repeat_runs"]
         early_stopping = t1["early_stopping"]
+        plateau_early_stop = t1["plateau_early_stop"]
+        reasoning_effort = t1["reasoning_effort"]
         start_btn = t1["start_btn"]
         stop_btn = t1["stop_btn"]
         status_banner = t1["status_banner"]
@@ -287,6 +289,15 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
         run_judge_btn = t3["run_judge_btn"]
         judge_output = t3["judge_output"]
 
+        def _parse_reasoning_profile(choice: str | None) -> dict[str, Any] | None:
+            if choice == "low":
+                return {"effort": "low", "exclude": False}
+            if choice == "medium":
+                return {"effort": "medium", "exclude": False}
+            if choice == "cap_2000":
+                return {"max_tokens": 2000, "exclude": False}
+            return None
+
         # Event handlers
         async def handle_start(
             session_id: str,
@@ -305,6 +316,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             repeats: int,
             early_stop: bool,
             active_filter: str,
+            plateau_rounds: int = 0,
+            reasoning_choice: str = "default",
         ) -> AsyncGenerator[tuple[Any, ...], None]:
             if not (problem or "").strip():
                 yield (
@@ -438,6 +451,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     if control.stop_requested:
                         break
                     run_label = f"{base_name} [{rep_idx}/{repeat_count}]" if repeat_count > 1 else base_name
+                    p_stop = int(plateau_rounds or 0)
                     config = RunConfig(
                         name=run_label,
                         problem_statement=problem.strip(),
@@ -448,6 +462,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                         discussion_rounds_per_iteration=int(rounds_per_iter),
                         max_budget_usd=float(budget or 0.0),
                         early_stopping=bool(early_stop),
+                        plateau_early_stop_rounds=p_stop if p_stop >= 2 else None,
+                        reasoning_profile=_parse_reasoning_profile(reasoning_choice),
                         leader_model=leader_id,
                         worker_models=[worker_1_id, worker_2_id],
                         challenger_model=challenger_id,
@@ -658,6 +674,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
             p_chr_max_tokens: int = 600,
             p_chr_model: str | None = None,
             p_chr_rollup: bool = True,
+            plateau_rounds: int = 0,
+            reasoning_choice: str = "default",
         ) -> AsyncGenerator[tuple[Any, ...], None]:
             if selected_room_mode != "peer":
                 async for out in handle_start(
@@ -677,6 +695,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                     repeats,
                     early_stop,
                     active_filter,
+                    plateau_rounds,
+                    reasoning_choice,
                 ):
                     yield (*out, gr.update())
                 return
@@ -766,6 +786,7 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 chronicle_model_id=(p_chr_model or "").strip() or None,
                 chronicle_max_tokens=int(p_chr_max_tokens or 600),
                 enable_final_chronicle_rollup=bool(p_chr_rollup) if chr_n >= 2 else False,
+                reasoning_profile=_parse_reasoning_profile(reasoning_choice),
                 max_budget_usd=float(budget or 0.0),
             )
             control = RunControl()
@@ -937,6 +958,8 @@ def build_app(store: TelemetryStore | None = None) -> gr.Blocks:
                 peer_chronicle_max_tokens,
                 peer_chronicle_model,
                 peer_enable_rollup,
+                plateau_early_stop,
+                reasoning_effort,
             ],
             outputs=[
                 sticky_header,
