@@ -128,6 +128,7 @@ def build_round_robin_messages(
     target_words_per_turn: int | None = 250,
     chronicle_text: str | None = None,
     chronicle_through_round: int | None = None,
+    language: str = "en",
 ) -> list[dict[str, str]]:
     """Build Round 2..N peer prompt encouraging honest engagement without forced consensus."""
     others = [name for name in all_peer_names if name != peer.name]
@@ -151,13 +152,14 @@ def build_round_robin_messages(
         "- If you remain unconvinced, say so clearly and explain why. If an argument genuinely changed your view, explain exactly what shifted it.\n"
         f"{length_rule}"
     )
+    lang_label = "Finnish" if (language or "en").strip().lower() == "fi" else "English"
     user_prompt = (
         f"{_format_topic_block(topic, context)}\n\n---\n\n"
         f"## DISCUSSION SO FAR\n"
         f"{format_peer_transcript(transcript_turns, context_window_rounds=context_window_rounds, completed_before_round=round_num, chronicle_text=chronicle_text, chronicle_through_round=chronicle_through_round)}\n\n---\n\n"
         f"It is **Round {round_num} of {total_rounds}**. You are **{peer.name}**.\n"
         f"Other participants: {', '.join(others)}.\n"
-        "Respond directly to the discussion above in natural English."
+        f"Respond directly to the discussion above in natural {lang_label}."
     )
     return [
         {"role": "system", "content": system_prompt},

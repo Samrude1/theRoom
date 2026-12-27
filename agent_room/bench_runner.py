@@ -184,6 +184,7 @@ async def _execute_one(
             enable_summary=bool(test.get("enable_summary", True)),
             enable_attribution_check=bool(test.get("enable_attribution_check", False)),
             system_override=test.get("system_override"),
+            language=str(test.get("language") or "en"),
             context_window_rounds=_resolve_context_window(item["context_policy"]),
             target_words_per_turn=item["target_words_per_turn"],
             max_budget_usd=item["max_budget_usd"],
@@ -328,6 +329,19 @@ async def run_suite_async(
         fi_turns = by_label_test.get((label, "T5_tradeoff_lunar_fi"))
         if en_turns and fi_turns:
             parity = score_language_parity(en_turns, fi_turns)
+            en_run_id = next(
+                (r["run_id"] for r in results if r["matrix_label"] == label and r["test_id"] == "T1_tradeoff_lunar_en"),
+                None,
+            )
+            if en_run_id:
+                store.save_bench_score(
+                    run_id=en_run_id,
+                    test_id="T1_vs_T5_parity",
+                    suite_id=str(plan[0]["suite_id"]) if plan else "agent_room_bench_v1",
+                    scorer_type="deterministic",
+                    model_id=en_turns[0].get("model_id") if len({t.get("model_id") for t in en_turns if t.get("role") == "peer"}) == 1 else None,
+                    metrics=parity,
+                )
             print(
                 f"[parity] {label}: FI/EN vis={parity['fi_to_en_visible_ratio']} "
                 f"lat_p50={parity['fi_to_en_latency_p50_ratio']}"

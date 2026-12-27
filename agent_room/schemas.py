@@ -219,6 +219,7 @@ class PeerRunConfig(BaseModel):
     enable_summary: bool = True
     enable_attribution_check: bool = False
     system_override: str | None = None
+    language: str = "en"
     context_window_rounds: int | None = Field(default=2, ge=1, le=20)
     chronicle_every_n_rounds: int | None = Field(default=None, ge=2, le=50)
     chronicle_model_id: str | None = None
