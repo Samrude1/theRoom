@@ -251,3 +251,10 @@ Chronological record of architectural decisions, completed sprints, and developm
 - **Live Run Finding (`98d736f800c5`)**: `deepseek/deepseek-v4-flash-vision-exp` (DeepInfra) hit a `131,072`-token (`100%` reasoning, `0` visible, `$0.08484`, `1,073.8s`) loop and was auto-retried once, doubling cost/wait.
 - **Fix**: Updated `agent_room/llm_client.py` so empty completions with `finish_reason == "length"` fail fast (`0` retries), while transient empty `"stop"` responses still retry once.
 - **Verification**: Updated `agent_room/tests/test_p1_reliability.py` (**5 passed in 3.06s**, 0 warnings) + `compileall` clean.
+
+---
+
+### 2026-12-28 — Panel 4 Gantt Label Fix & Run `98d736f800c5` Audit (`f398276`, `27db82c`)
+- **Audit of `98d736f800c5` (`Qwen3.8 vs Kimi - Benchmark 1`)**: Confirmed `parallel_workers` worked (all 3 `I1` workers persisted within `0.19s`) and the ~1,200s Gantt gap was the pre-`f398276` empty-`length` retry loop.
+- **Chart Fix (`27db82c`)**: Updated `agent_room/report_charts.py` Panel 4 to right-align slowest-call labels inside the bar with a dark translucent pill badge when near the right edge, preventing bleed into Panel 5 y-labels.
+- **Verification**: `test_report_charts.py` (**1 passed in 3.62s**), re-plotted `run_98d736f800c5.report.png` and visually verified zero overlap; pushed `f398276` and `27db82c` to `origin/main`.

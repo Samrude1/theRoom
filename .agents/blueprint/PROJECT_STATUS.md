@@ -3,8 +3,8 @@
 ## Current Phase
 - **Status**: Complete & Verified — All MVP + UI Overhaul (P1–P3) Features Implemented (**100%**)
 - **Language**: English (UI, prompts, docs, code)
-- **Latest Pushed Commit**: `cdfbbbb` (`origin/main`)
-- **Spec Source**: [docs/specs.md](../../docs/specs.md)
+- **Latest Pushed Commit**: `27db82c` (`origin/main`)
+- **Spec Source**: Local gitignored `docs/` specs (`README.md` is public documentation)
 
 ---
 
